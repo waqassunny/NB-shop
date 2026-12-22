@@ -1,0 +1,330 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Registered customer or institutional buyer profile stored privately per user.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Firebase Authentication UID of the user."
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 120,
+          "description": "Full name or institutional representative name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Verified email address."
+        },
+        "institutionName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional school, university, library, or company name."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional contact phone or WhatsApp number."
+        },
+        "accountType": {
+          "type": "string",
+          "enum": ["individual", "institution"],
+          "description": "Buyer account classification."
+        },
+        "role": {
+          "type": "string",
+          "enum": ["customer", "admin"],
+          "description": "Access role enforced server-side in Firestore rules."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of registration."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last profile update."
+        }
+      },
+      "required": ["uid", "displayName", "email", "accountType", "role", "createdAt", "updatedAt"]
+    },
+    "BookOrder": {
+      "title": "BookOrder",
+      "description": "Retail or institutional book order placed by an authenticated user.",
+      "type": "object",
+      "properties": {
+        "orderId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique order document identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the customer placing the order."
+        },
+        "customerName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Recipient full name."
+        },
+        "customerEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Recipient email address."
+        },
+        "customerPhone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 40,
+          "description": "Recipient contact phone."
+        },
+        "shippingAddress": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 400,
+          "description": "Delivery address or campus receiving dock."
+        },
+        "organizationName": {
+          "type": "string",
+          "maxLength": 160,
+          "description": "Optional institution or company name."
+        },
+        "paymentMethod": {
+          "type": "string",
+          "enum": ["cash_on_delivery", "institutional_invoice"],
+          "description": "Selected settlement method."
+        },
+        "items": {
+          "type": "array",
+          "description": "Bounded list of up to 25 ordered book line items."
+        },
+        "totalAmount": {
+          "type": "number",
+          "description": "Total order value in PKR."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "confirmed", "dispatched", "delivered", "returned"],
+          "description": "Order fulfillment and return status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of order creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last order update."
+        }
+      },
+      "required": [
+        "orderId",
+        "userId",
+        "customerName",
+        "customerEmail",
+        "customerPhone",
+        "shippingAddress",
+        "paymentMethod",
+        "items",
+        "totalAmount",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BulkQuotation": {
+      "title": "BulkQuotation",
+      "description": "Institutional bulk book quotation request submitted by a verified user.",
+      "type": "object",
+      "properties": {
+        "quoteId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique quotation identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the requesting user."
+        },
+        "institutionName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160,
+          "description": "School, college, university, library, or corporate organization."
+        },
+        "institutionType": {
+          "type": "string",
+          "enum": ["school", "college", "university", "library", "corporate"],
+          "description": "Category of organization."
+        },
+        "contactPerson": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Contact person name."
+        },
+        "contactEmail": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Institutional contact email."
+        },
+        "contactPhone": {
+          "type": "string",
+          "minLength": 6,
+          "maxLength": 40,
+          "description": "Contact phone or WhatsApp."
+        },
+        "categories": {
+          "type": "array",
+          "description": "Bounded list of up to 10 book categories requested."
+        },
+        "estimatedCopies": {
+          "type": "number",
+          "description": "Estimated total number of copies."
+        },
+        "notes": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1500,
+          "description": "Book titles, ISBNs, or curriculum details."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["submitted", "reviewing", "quoted", "fulfilled"],
+          "description": "Quotation processing status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of quotation submission."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last quotation update."
+        }
+      },
+      "required": [
+        "quoteId",
+        "userId",
+        "institutionName",
+        "institutionType",
+        "contactPerson",
+        "contactEmail",
+        "contactPhone",
+        "categories",
+        "estimatedCopies",
+        "notes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ContactInquiry": {
+      "title": "ContactInquiry",
+      "description": "General customer or procurement inquiry stored per authenticated user.",
+      "type": "object",
+      "properties": {
+        "inquiryId": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "Unique inquiry identifier."
+        },
+        "userId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$",
+          "description": "UID of the sender."
+        },
+        "name": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 120,
+          "description": "Sender name."
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "minLength": 3,
+          "maxLength": 200,
+          "description": "Sender email."
+        },
+        "phone": {
+          "type": "string",
+          "maxLength": 40,
+          "description": "Optional phone or WhatsApp."
+        },
+        "subject": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 160,
+          "description": "Inquiry topic."
+        },
+        "message": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 1500,
+          "description": "Inquiry message body."
+        },
+        "status": {
+          "type": "string",
+          "enum": ["new", "responded", "closed"],
+          "description": "Inquiry status."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of inquiry creation."
+        }
+      },
+      "required": ["inquiryId", "userId", "name", "email", "subject", "message", "status", "createdAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user registration and institutional profile documents."
+    },
+    "/orders/{orderId}": {
+      "schema": { "$ref": "#/entities/BookOrder" },
+      "description": "Retail and institutional book orders owned by individual users."
+    },
+    "/bulkQuotes/{quoteId}": {
+      "schema": { "$ref": "#/entities/BulkQuotation" },
+      "description": "Bulk institutional book quotation requests owned by individual users."
+    },
+    "/contactInquiries/{inquiryId}": {
+      "schema": { "$ref": "#/entities/ContactInquiry" },
+      "description": "Customer inquiries and special book sourcing requests owned by individual users."
+    }
+  }
+}

@@ -1,0 +1,245 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Pillar 4.1: Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Pillar 3: Reusable hardened primitives
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        request.auth.token.email == 'naimalenterprices2026@gmail.com'
+      );
+    }
+
+    // Validation helper: UserProfile
+    function isValidUserProfile(data) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'accountType', 'role', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'institutionName', 'phone', 'accountType', 'role', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('institutionName' in data) || (data.institutionName is string && data.institutionName.size() <= 160))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && data.accountType in ['individual', 'institution']
+        && data.role in ['customer', 'admin']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation helper: BookOrder
+    function isValidBookOrder(data) {
+      return data.keys().hasAll([
+          'orderId', 'userId', 'customerName', 'customerEmail', 'customerPhone',
+          'shippingAddress', 'paymentMethod', 'items', 'totalAmount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'orderId', 'userId', 'customerName', 'customerEmail', 'customerPhone',
+          'shippingAddress', 'organizationName', 'paymentMethod', 'items', 'totalAmount', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.orderId) && data.orderId.size() >= 4
+        && isValidId(data.userId)
+        && data.customerName is string && data.customerName.size() >= 2 && data.customerName.size() <= 120
+        && data.customerEmail is string && data.customerEmail.size() >= 3 && data.customerEmail.size() <= 200
+        && data.customerPhone is string && data.customerPhone.size() >= 6 && data.customerPhone.size() <= 40
+        && data.shippingAddress is string && data.shippingAddress.size() >= 5 && data.shippingAddress.size() <= 400
+        && (!('organizationName' in data) || (data.organizationName is string && data.organizationName.size() <= 160))
+        && data.paymentMethod in ['cash_on_delivery', 'institutional_invoice']
+        && data.items is list && data.items.size() >= 1 && data.items.size() <= 25
+        && data.items[0] is map
+        && data.totalAmount is number && data.totalAmount > 0 && data.totalAmount <= 100000000
+        && data.status in ['pending', 'confirmed', 'dispatched', 'delivered', 'returned']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation helper: BulkQuotation
+    function isValidBulkQuotation(data) {
+      return data.keys().hasAll([
+          'quoteId', 'userId', 'institutionName', 'institutionType', 'contactPerson',
+          'contactEmail', 'contactPhone', 'categories', 'estimatedCopies', 'notes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'quoteId', 'userId', 'institutionName', 'institutionType', 'contactPerson',
+          'contactEmail', 'contactPhone', 'categories', 'estimatedCopies', 'notes', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.quoteId) && data.quoteId.size() >= 4
+        && isValidId(data.userId)
+        && data.institutionName is string && data.institutionName.size() >= 2 && data.institutionName.size() <= 160
+        && data.institutionType in ['school', 'college', 'university', 'library', 'corporate']
+        && data.contactPerson is string && data.contactPerson.size() >= 2 && data.contactPerson.size() <= 120
+        && data.contactEmail is string && data.contactEmail.size() >= 3 && data.contactEmail.size() <= 200
+        && data.contactPhone is string && data.contactPhone.size() >= 6 && data.contactPhone.size() <= 40
+        && data.categories is list && data.categories.size() >= 1 && data.categories.size() <= 10
+        && data.categories[0] is string
+        && data.estimatedCopies is number && data.estimatedCopies >= 5 && data.estimatedCopies <= 1000000
+        && data.notes is string && data.notes.size() >= 5 && data.notes.size() <= 1500
+        && data.status in ['submitted', 'reviewing', 'quoted', 'fulfilled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    // Validation helper: ContactInquiry
+    function isValidContactInquiry(data) {
+      return data.keys().hasAll(['inquiryId', 'userId', 'name', 'email', 'subject', 'message', 'status', 'createdAt'])
+        && data.keys().hasOnly(['inquiryId', 'userId', 'name', 'email', 'phone', 'subject', 'message', 'status', 'createdAt'])
+        && isValidId(data.inquiryId) && data.inquiryId.size() >= 4
+        && isValidId(data.userId)
+        && data.name is string && data.name.size() >= 2 && data.name.size() <= 120
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 200
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 40))
+        && data.subject is string && data.subject.size() >= 2 && data.subject.size() <= 160
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1500
+        && data.status in ['new', 'responded', 'closed']
+        && data.createdAt is timestamp;
+    }
+
+    // Users collection (PII isolated to owner or admin)
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow list: if isAdmin();
+
+      allow create: if isVerified()
+        && isValidId(userId)
+        && isOwner(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == userId
+        && incoming().role == 'customer'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(userId)
+        && isValidUserProfile(incoming())
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() || (
+            isOwner(userId)
+            && incoming().role == existing().role
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'institutionName', 'phone', 'accountType', 'updatedAt'])
+          )
+        );
+
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    // Orders collection
+    match /orders/{orderId} {
+      allow get: if isValidId(orderId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(orderId)
+        && isValidBookOrder(incoming())
+        && incoming().orderId == orderId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'pending'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(orderId)
+        && isValidBookOrder(incoming())
+        && incoming().orderId == existing().orderId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && isAdmin()
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']);
+
+      allow delete: if false;
+    }
+
+    // Bulk Quotations collection
+    match /bulkQuotes/{quoteId} {
+      allow get: if isValidId(quoteId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(quoteId)
+        && isValidBulkQuotation(incoming())
+        && incoming().quoteId == quoteId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'submitted'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(quoteId)
+        && isValidBulkQuotation(incoming())
+        && incoming().quoteId == existing().quoteId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdmin() && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])) ||
+          (existing().userId == request.auth.uid
+            && existing().status == 'submitted'
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['estimatedCopies', 'notes', 'contactPhone', 'updatedAt']))
+        );
+
+      allow delete: if false;
+    }
+
+    // Contact Inquiries collection
+    match /contactInquiries/{inquiryId} {
+      allow get: if isValidId(inquiryId) && isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+      allow list: if isSignedIn() && (existing().userId == request.auth.uid || isAdmin());
+
+      allow create: if isVerified()
+        && isValidId(inquiryId)
+        && isValidContactInquiry(incoming())
+        && incoming().inquiryId == inquiryId
+        && incoming().userId == request.auth.uid
+        && incoming().status == 'new'
+        && incoming().createdAt == request.time;
+
+      allow update: if isVerified()
+        && isValidId(inquiryId)
+        && isValidContactInquiry(incoming())
+        && incoming().inquiryId == existing().inquiryId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && isAdmin()
+        && existing().status != 'closed'
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status']);
+
+      allow delete: if false;
+    }
+
+    // Admins lookup collection (read-only for owner/admin; managed out-of-band)
+    match /admins/{adminUid} {
+      allow get: if isValidId(adminUid) && (isOwner(adminUid) || isAdmin());
+      allow list, write: if false;
+    }
+  }
+}
