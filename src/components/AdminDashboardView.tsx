@@ -20,32 +20,65 @@ import {
   Menu,
   MessageCircle,
   PackageCheck,
+  PanelTop,
   Plus,
+  Printer,
   RefreshCw,
   RotateCcw,
   Search,
+  Share2,
   ShoppingBag,
   Sparkles,
   Table2,
   Trash2,
   TrendingUp,
+  Users,
   Wallet,
   X,
 } from 'lucide-react';
 import { useFirebase } from '../contexts/FirebaseContext';
+import {
+  ADMIN_ROLE_DEFINITIONS,
+  canAccessSection,
+  getDefaultSectionForRole,
+} from '../data/adminRoles';
 import { ALL_CATEGORIES } from '../data/catalog';
 import { OperationType, db, handleFirestoreError } from '../lib/firebase';
-import { BookOrder, OrderStatus, SalesLedgerEntry, StorePage } from '../types/books';
+import {
+  AdminRole,
+  AdminSidebarSection,
+  BookOrder,
+  OrderStatus,
+  SalesLedgerEntry,
+  StorePage,
+} from '../types/books';
 import { AdminCatalogManager } from './AdminCatalogManager';
 import { AdminFlashSaleManager } from './AdminFlashSaleManager';
+import { AdminHeaderNavManager } from './AdminHeaderNavManager';
+import { AdminInvoicesManager } from './AdminInvoicesManager';
 import { AdminPartnersManager } from './AdminPartnersManager';
 import { AdminPromoManager } from './AdminPromoManager';
+import { AdminSocialAndReviewsManager } from './AdminSocialAndReviewsManager';
 import { AdminStorefrontPromosManager } from './AdminStorefrontPromosManager';
+import { AdminTeamManager } from './AdminTeamManager';
+import {
+  type InvoiceDraft,
+  InvoicePrintModal,
+  invoiceDraftFromLedger,
+  invoiceDraftFromOrder,
+} from './InvoicePrintModal';
 
 interface AdminDashboardViewProps {
   adminToken: string | null;
   adminUsername: string | null;
-  onAuthenticated: (token: string, username: string) => void;
+  adminRole?: AdminRole;
+  adminDisplayName?: string | null;
+  onAuthenticated: (
+    token: string,
+    username: string,
+    role?: AdminRole,
+    displayName?: string | null
+  ) => void;
   onSignOutAdmin: () => void;
   onNavigatePage: (page: StorePage) => void;
   onOpenFulfillmentDesk: () => void;
@@ -55,18 +88,10 @@ interface AuthStatusResponse {
   configured: boolean;
   envManaged: boolean;
   defaultUsername: string;
+  hasStaff?: boolean;
 }
 
-type SidebarSection =
-  | 'overview'
-  | 'ledger'
-  | 'orders'
-  | 'analytics'
-  | 'catalog'
-  | 'offers'
-  | 'flash_sale'
-  | 'storefront_promos'
-  | 'partners';
+type SidebarSection = AdminSidebarSection;
 type ViewGranularity = 'monthly' | 'yearly';
 type TableFilter = 'all' | 'sale' | 'return';
 
@@ -182,6 +207,8 @@ function buildSmoothSplinePaths(
 export function AdminDashboardView({
   adminToken,
   adminUsername,
+  adminRole = 'owner',
+  adminDisplayName = null,
   onAuthenticated,
   onSignOutAdmin,
   onNavigatePage,
@@ -191,9 +218,16 @@ export function AdminDashboardView({
     user,
     isAdmin: isGoogleAdmin,
     adminOrders,
+    adminQuotes,
     pendingOrdersCount,
     signInWithGoogle,
   } = useFirebase();
+
+  const roleDef = ADMIN_ROLE_DEFINITIONS[adminRole] ?? ADMIN_ROLE_DEFINITIONS.sales;
+  const isOwnerRole = adminRole === 'owner';
+  const canViewLedger = canAccessSection(adminRole, 'ledger') || canAccessSection(adminRole, 'analytics');
+  const canViewOrders = canAccessSection(adminRole, 'orders');
+  const canManageTeam = canAccessSection(adminRole, 'team');
 
   // Auth Gate state
   const [authStatus, setAuthStatus] = useState<AuthStatusResponse | null>(null);
@@ -206,11 +240,17 @@ export function AdminDashboardView({
   const [authError, setAuthError] = useState<string | null>(null);
 
   // Dashboard navigation & filters
-  const [activeSection, setActiveSection] = useState<SidebarSection>('overview');
+  const [activeSection, setActiveSection] = useState<SidebarSection>(() =>
+    getDefaultSectionForRole(adminRole)
+  );
   const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [ledgerEntries, setLedgerEntries] = useState<SalesLedgerEntry[]>([]);
   const [loadingLedger, setLoadingLedger] = useState(false);
   const [ledgerError, setLedgerError] = useState<string | null>(null);
+  const [activeInvoice, setActiveInvoice] = useState<{
+    draft: InvoiceDraft;
+    autoPrint: boolean;
+  } | null>(null);
 
   const [granularity, setGranularity] = useState<ViewGranularity>('monthly');
   const currentYear = new Date().getFullYear();
@@ -244,6 +284,8 @@ export function AdminDashboardView({
   const [entryNotes, setEntryNotes] = useState('');
   const [savingEntry, setSavingEntry] = useState(false);
   const [seedingSample, setSeedingSample] = useState(false);
+  const [clearingLedger, setClearingLedger] = useState(false);
+  const [confirmClearMode, setConfirmClearMode] = useState<'seed' | 'all' | null>(null);
 
   const fetchAuthStatus = useCallback(async () => {
     setCheckingStatus(true);
@@ -267,8 +309,14 @@ export function AdminDashboardView({
     }
   }, [adminToken, fetchAuthStatus]);
 
+  useEffect(() => {
+    if (!canAccessSection(adminRole, activeSection)) {
+      setActiveSection(getDefaultSectionForRole(adminRole));
+    }
+  }, [adminRole, activeSection]);
+
   const fetchLedger = useCallback(async () => {
-    if (!adminToken) return;
+    if (!adminToken || !canViewLedger) return;
     setLoadingLedger(true);
     setLedgerError(null);
     try {
@@ -289,13 +337,15 @@ export function AdminDashboardView({
     } finally {
       setLoadingLedger(false);
     }
-  }, [adminToken, onSignOutAdmin]);
+  }, [adminToken, canViewLedger, onSignOutAdmin]);
 
   useEffect(() => {
-    if (adminToken) {
+    if (adminToken && canViewLedger) {
       void fetchLedger();
+    } else {
+      setLedgerEntries([]);
     }
-  }, [adminToken, fetchLedger]);
+  }, [adminToken, canViewLedger, fetchLedger]);
 
   const handleAuthSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -324,13 +374,26 @@ export function AdminDashboardView({
           password: loginPassword,
         }),
       });
-      const data = (await res.json()) as { token?: string; username?: string; error?: string };
+      const data = (await res.json()) as {
+        token?: string;
+        username?: string;
+        role?: AdminRole;
+        displayName?: string;
+        error?: string;
+      };
       if (!res.ok || !data.token) {
         throw new Error(data.error || 'Authentication failed.');
       }
+      const resolvedRole: AdminRole = data.role ?? 'owner';
       setLoginPassword('');
       setConfirmPassword('');
-      onAuthenticated(data.token, data.username || loginUsername.trim());
+      setActiveSection(getDefaultSectionForRole(resolvedRole));
+      onAuthenticated(
+        data.token,
+        data.username || loginUsername.trim(),
+        resolvedRole,
+        data.displayName || null
+      );
     } catch (err) {
       setAuthError(err instanceof Error ? err.message : 'Unable to sign in.');
     } finally {
@@ -427,6 +490,34 @@ export function AdminDashboardView({
       }
     } catch {
       setLedgerError('Unable to delete ledger item.');
+    }
+  };
+
+  const sampleLedgerCount = useMemo(
+    () => ledgerEntries.filter((e) => e.id.startsWith('led_seed_')).length,
+    [ledgerEntries]
+  );
+
+  const handleClearLedger = async (mode: 'seed' | 'all') => {
+    if (!adminToken) return;
+    setClearingLedger(true);
+    setLedgerError(null);
+    try {
+      const endpoint = mode === 'seed' ? '/api/admin/ledger/seed/clear' : '/api/admin/ledger/all/clear';
+      const res = await fetch(endpoint, {
+        method: 'DELETE',
+        headers: { Authorization: `Bearer ${adminToken}` },
+      });
+      const data = (await res.json()) as { entries?: SalesLedgerEntry[]; error?: string };
+      if (!res.ok) {
+        throw new Error(data.error || 'Unable to clear ledger entries.');
+      }
+      setLedgerEntries(data.entries ?? []);
+      setConfirmClearMode(null);
+    } catch (err) {
+      setLedgerError(err instanceof Error ? err.message : 'Unable to clear ledger entries.');
+    } finally {
+      setClearingLedger(false);
     }
   };
 
@@ -771,7 +862,7 @@ export function AdminDashboardView({
                     Naimal Book Shop · Mr. Waqas Ali
                   </p>
                   <h1 className="font-display text-xl font-bold text-white">
-                    {isSetupMode ? 'Create Admin Password' : 'Admin Dashboard Sign In'}
+                    {isSetupMode ? 'Create Owner Password' : 'Owner & Staff Sign In'}
                   </h1>
                 </div>
               </div>
@@ -788,11 +879,16 @@ export function AdminDashboardView({
               </p>
             ) : (
               <>
-                {isSetupMode && (
+                {isSetupMode ? (
                   <div className="bg-blue-50/90 border border-blue-200/80 text-slate-700 text-xs rounded-2xl p-4 leading-relaxed">
-                    <strong className="text-blue-700">First-Time Setup:</strong> Choose your admin
-                    username and password to unlock your Sales, Returns &amp; Profit Dashboard.
-                    Credentials are hashed securely on the server.
+                    <strong className="text-blue-700">First-Time Owner Setup:</strong> Choose your
+                    owner username and password. Once signed in, you can add separate logins for
+                    your Finance, Procurement, and Sales team inside <strong>Team &amp; Access</strong>.
+                  </div>
+                ) : (
+                  <div className="bg-slate-50 border border-slate-200/80 text-slate-600 text-[11px] rounded-2xl px-3.5 py-2.5 leading-relaxed">
+                    Sign in with your <strong>Owner</strong> login or your assigned{' '}
+                    <strong>Finance / Procurement / Sales</strong> staff credentials.
                   </div>
                 )}
 
@@ -939,23 +1035,33 @@ export function AdminDashboardView({
     ? pillBarBuckets.find((b) => b.key === hoveredBarKey) || null
     : null;
 
-  const sidebarItems: { id: SidebarSection; label: string; icon: React.ElementType; badge?: number }[] =
-    [
-      { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
-      { id: 'ledger', label: 'Sales & Profit', icon: Table2 },
-      {
-        id: 'orders',
-        label: 'Live Orders',
-        icon: ShoppingBag,
-        badge: pendingOrdersCount > 0 ? pendingOrdersCount : undefined,
-      },
-      { id: 'analytics', label: 'Monthly / Yearly', icon: Layers },
-      { id: 'catalog', label: 'Books & Prices', icon: ImagePlus },
-      { id: 'offers', label: 'Offers Popup', icon: Megaphone },
-      { id: 'flash_sale', label: 'Flash Sale Timer', icon: Flame },
-      { id: 'storefront_promos', label: 'Marquee & Bundles', icon: Layers },
-      { id: 'partners', label: 'Partners & Logos', icon: Building2 },
-    ];
+  const allSidebarItems: {
+    id: SidebarSection;
+    label: string;
+    icon: React.ElementType;
+    badge?: number;
+  }[] = [
+    { id: 'overview', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'ledger', label: 'Sales & Profit', icon: Table2 },
+    {
+      id: 'orders',
+      label: 'Live Orders',
+      icon: ShoppingBag,
+      badge: pendingOrdersCount > 0 ? pendingOrdersCount : undefined,
+    },
+    { id: 'invoices', label: 'Invoices & Print', icon: Printer },
+    { id: 'analytics', label: 'Monthly / Yearly', icon: Layers },
+    { id: 'catalog', label: 'Books & Prices', icon: ImagePlus },
+    { id: 'offers', label: 'Offers Popup', icon: Megaphone },
+    { id: 'flash_sale', label: 'Flash Sale Timer', icon: Flame },
+    { id: 'storefront_promos', label: 'Marquee & Bundles', icon: Layers },
+    { id: 'header_nav', label: 'Header & Levels', icon: PanelTop },
+    { id: 'social_reviews', label: 'Social & Reviews', icon: Share2 },
+    { id: 'partners', label: 'Partners & Logos', icon: Building2 },
+    { id: 'team', label: 'Team & Access', icon: Users },
+  ];
+
+  const sidebarItems = allSidebarItems.filter((item) => canAccessSection(adminRole, item.id));
 
   return (
     <div className="min-h-screen bg-[#f5f7fc] text-slate-900 py-5 px-3 sm:px-6 lg:px-8">
@@ -972,9 +1078,15 @@ export function AdminDashboardView({
               decoding="async"
               className="w-9 h-9 rounded-xl bg-white p-0.5 object-contain shadow-sm border border-slate-200/80"
             />
-            <div>
-              <p className="text-sm font-bold text-slate-900 leading-tight">Naimal Dashboard</p>
-              <p className="text-[11px] font-medium text-slate-500">Mr. Waqas Ali · Admin</p>
+            <div className="min-w-0">
+              <p className="text-sm font-bold text-slate-900 leading-tight truncate">
+                {adminDisplayName || 'Naimal Dashboard'}
+              </p>
+              <span
+                className={`mt-0.5 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold border ${roleDef.badgeClass}`}
+              >
+                {roleDef.shortLabel}
+              </span>
             </div>
           </div>
 
@@ -1023,16 +1135,18 @@ export function AdminDashboardView({
             <p className="px-3.5 text-[11px] font-bold uppercase tracking-wider text-slate-400">
               Account &amp; Store
             </p>
-            <button
-              type="button"
-              onClick={onOpenFulfillmentDesk}
-              className="w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-[13px] font-medium text-slate-600 hover:bg-white/70 hover:text-slate-900 transition-colors cursor-pointer"
-            >
-              <span className="w-8 h-8 rounded-lg bg-white text-slate-500 shadow-xs border border-slate-100 flex items-center justify-center">
-                <PackageCheck className="w-4 h-4" />
-              </span>
-              <span>Fulfillment Popup</span>
-            </button>
+            {canViewOrders && (
+              <button
+                type="button"
+                onClick={onOpenFulfillmentDesk}
+                className="w-full flex items-center gap-3 px-3.5 py-2 rounded-xl text-[13px] font-medium text-slate-600 hover:bg-white/70 hover:text-slate-900 transition-colors cursor-pointer"
+              >
+                <span className="w-8 h-8 rounded-lg bg-white text-slate-500 shadow-xs border border-slate-100 flex items-center justify-center">
+                  <PackageCheck className="w-4 h-4" />
+                </span>
+                <span>Fulfillment Popup</span>
+              </button>
+            )}
 
             <button
               type="button"
@@ -1057,25 +1171,27 @@ export function AdminDashboardView({
             </button>
           </div>
 
-          {/* Muse-Style Vibrant Blue Bottom Action Card */}
-          <div className="rounded-2xl bg-gradient-to-br from-[#1890ff] via-[#2563eb] to-[#4f46e5] text-white p-4 shadow-[0_14px_30px_-10px_rgba(37,99,235,0.45)] space-y-3">
-            <div className="w-9 h-9 rounded-xl bg-white text-[#1890ff] flex items-center justify-center shadow-sm">
-              <Plus className="w-5 h-5" />
+          {/* Muse-Style Vibrant Blue Bottom Action Card (Owner & Finance only) */}
+          {canViewLedger && (
+            <div className="rounded-2xl bg-gradient-to-br from-[#1890ff] via-[#2563eb] to-[#4f46e5] text-white p-4 shadow-[0_14px_30px_-10px_rgba(37,99,235,0.45)] space-y-3">
+              <div className="w-9 h-9 rounded-xl bg-white text-[#1890ff] flex items-center justify-center shadow-sm">
+                <Plus className="w-5 h-5" />
+              </div>
+              <div>
+                <p className="text-sm font-bold leading-snug">Record Daily Entry</p>
+                <p className="text-[11px] text-blue-100 mt-0.5 leading-relaxed">
+                  Log walk-in sales, school bulk invoices, or book returns.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAddForm(true)}
+                className="w-full py-2 px-3 rounded-xl bg-white hover:bg-blue-50 text-slate-900 text-xs font-bold tracking-wide shadow-xs transition-colors cursor-pointer"
+              >
+                ADD SALE / RETURN
+              </button>
             </div>
-            <div>
-              <p className="text-sm font-bold leading-snug">Record Daily Entry</p>
-              <p className="text-[11px] text-blue-100 mt-0.5 leading-relaxed">
-                Log walk-in sales, school bulk invoices, or book returns.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setShowAddForm(true)}
-              className="w-full py-2 px-3 rounded-xl bg-white hover:bg-blue-50 text-slate-900 text-xs font-bold tracking-wide shadow-xs transition-colors cursor-pointer"
-            >
-              ADD SALE / RETURN
-            </button>
-          </div>
+          )}
         </aside>
 
         {/* Main Content Workspace */}
@@ -1101,17 +1217,25 @@ export function AdminDashboardView({
                         ? 'Sales & Profit'
                         : activeSection === 'orders'
                           ? 'Live Orders'
-                          : activeSection === 'catalog'
-                            ? 'Books & Prices'
-                            : activeSection === 'offers'
-                              ? 'Offers & Deals Popup'
-                              : activeSection === 'flash_sale'
-                                ? 'Flash Sale Timer'
-                                : activeSection === 'storefront_promos'
-                                  ? 'Marquee & Bundles'
-                                  : activeSection === 'partners'
-                                    ? 'Partners & Client Logos'
-                                    : 'Monthly & Yearly'}
+                          : activeSection === 'invoices'
+                            ? 'Invoices & Print'
+                            : activeSection === 'catalog'
+                              ? 'Books & Prices'
+                              : activeSection === 'offers'
+                                ? 'Offers & Deals Popup'
+                                : activeSection === 'flash_sale'
+                                  ? 'Flash Sale Timer'
+                                  : activeSection === 'storefront_promos'
+                                    ? 'Marquee & Bundles'
+                                    : activeSection === 'header_nav'
+                                      ? 'Header & Levels'
+                                      : activeSection === 'social_reviews'
+                                        ? 'Social, Reviews & Newsletter'
+                                        : activeSection === 'partners'
+                                          ? 'Partners & Client Logos'
+                                          : activeSection === 'team'
+                                            ? 'Team & Department Access'
+                                            : 'Monthly & Yearly'}
                   </span>
                 </p>
                 <h1 className="text-lg sm:text-xl font-bold text-slate-900 tracking-tight">
@@ -1137,80 +1261,86 @@ export function AdminDashboardView({
                 />
               </div>
 
-              {/* Monthly / Yearly Toggle */}
-              <div className="inline-flex items-center bg-white border border-slate-200/90 rounded-xl p-1 shadow-xs text-xs">
-                <button
-                  type="button"
-                  onClick={() => setGranularity('monthly')}
-                  className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
-                    granularity === 'monthly'
-                      ? 'bg-[#1890ff] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Monthly
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setGranularity('yearly')}
-                  className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
-                    granularity === 'yearly'
-                      ? 'bg-[#1890ff] text-white shadow-xs'
-                      : 'text-slate-600 hover:text-slate-900'
-                  }`}
-                >
-                  Yearly
-                </button>
-              </div>
+              {/* Monthly / Yearly Toggle (Owner & Finance only) */}
+              {canViewLedger && (
+                <>
+                  <div className="inline-flex items-center bg-white border border-slate-200/90 rounded-xl p-1 shadow-xs text-xs">
+                    <button
+                      type="button"
+                      onClick={() => setGranularity('monthly')}
+                      className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                        granularity === 'monthly'
+                          ? 'bg-[#1890ff] text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Monthly
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setGranularity('yearly')}
+                      className={`px-3 py-1 rounded-lg font-semibold transition-colors cursor-pointer ${
+                        granularity === 'yearly'
+                          ? 'bg-[#1890ff] text-white shadow-xs'
+                          : 'text-slate-600 hover:text-slate-900'
+                      }`}
+                    >
+                      Yearly
+                    </button>
+                  </div>
 
-              {granularity === 'monthly' && (
-                <select
-                  value={selectedYear}
-                  onChange={(e) => setSelectedYear(Number(e.target.value))}
-                  aria-label="Select year"
-                  className="px-3 py-2 text-xs font-bold bg-white border border-slate-200/90 rounded-xl text-slate-800 shadow-xs cursor-pointer"
-                >
-                  {availableYears.map((y) => (
-                    <option key={y} value={y}>
-                      {y}
-                    </option>
-                  ))}
-                </select>
+                  {granularity === 'monthly' && (
+                    <select
+                      value={selectedYear}
+                      onChange={(e) => setSelectedYear(Number(e.target.value))}
+                      aria-label="Select year"
+                      className="px-3 py-2 text-xs font-bold bg-white border border-slate-200/90 rounded-xl text-slate-800 shadow-xs cursor-pointer"
+                    >
+                      {availableYears.map((y) => (
+                        <option key={y} value={y}>
+                          {y}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => setShowAddForm(true)}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#1890ff] to-[#2563eb] hover:from-[#096dd9] hover:to-[#1d4ed8] text-white text-xs font-bold shadow-md shadow-blue-500/25 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span className="hidden sm:inline">Record Sale / Return</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={handleExportCsv}
+                    title="Export CSV"
+                    aria-label="Export CSV"
+                    className="p-2 rounded-xl bg-white border border-slate-200/90 text-slate-600 hover:text-blue-600 shadow-xs cursor-pointer"
+                  >
+                    <Download className="w-4 h-4" />
+                  </button>
+                </>
               )}
 
-              <button
-                type="button"
-                onClick={() => setShowAddForm(true)}
-                className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-gradient-to-r from-[#1890ff] to-[#2563eb] hover:from-[#096dd9] hover:to-[#1d4ed8] text-white text-xs font-bold shadow-md shadow-blue-500/25 cursor-pointer"
-              >
-                <Plus className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Record Sale / Return</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={handleExportCsv}
-                title="Export CSV"
-                aria-label="Export CSV"
-                className="p-2 rounded-xl bg-white border border-slate-200/90 text-slate-600 hover:text-blue-600 shadow-xs cursor-pointer"
-              >
-                <Download className="w-4 h-4" />
-              </button>
-
-              <button
-                type="button"
-                onClick={() => setActiveSection('orders')}
-                title="Live Orders Notification"
-                aria-label="Live Orders"
-                className="relative p-2 rounded-xl bg-white border border-slate-200/90 text-slate-600 hover:text-blue-600 shadow-xs cursor-pointer"
-              >
-                <Bell className="w-4 h-4" />
-                {pendingOrdersCount > 0 && (
-                  <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
-                    {pendingOrdersCount}
-                  </span>
-                )}
-              </button>
+              {canViewOrders && (
+                <button
+                  type="button"
+                  onClick={() => setActiveSection('orders')}
+                  title="Live Orders Notification"
+                  aria-label="Live Orders"
+                  className="relative p-2 rounded-xl bg-white border border-slate-200/90 text-slate-600 hover:text-blue-600 shadow-xs cursor-pointer"
+                >
+                  <Bell className="w-4 h-4" />
+                  {pendingOrdersCount > 0 && (
+                    <span className="absolute -top-1 -right-1 w-4 h-4 rounded-full bg-rose-500 text-white text-[10px] font-bold flex items-center justify-center">
+                      {pendingOrdersCount}
+                    </span>
+                  )}
+                </button>
+              )}
             </div>
           </div>
 
@@ -1239,12 +1369,19 @@ export function AdminDashboardView({
                   );
                 })}
               </div>
-              <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs">
-                <span className="text-slate-500 truncate">{adminUsername}</span>
+              <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs gap-2">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-slate-600 truncate">{adminDisplayName || adminUsername}</span>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-full text-[10px] font-bold border ${roleDef.badgeClass}`}
+                  >
+                    {roleDef.shortLabel}
+                  </span>
+                </div>
                 <button
                   type="button"
                   onClick={onSignOutAdmin}
-                  className="text-rose-600 font-bold cursor-pointer"
+                  className="text-rose-600 font-bold cursor-pointer shrink-0"
                 >
                   Sign Out
                 </button>
@@ -1252,8 +1389,8 @@ export function AdminDashboardView({
             </div>
           )}
 
-          {/* Sync Google Admin Notice */}
-          {(!user || !isGoogleAdmin) && (
+          {/* Sync Google Admin Notice (only roles that access live orders) */}
+          {canViewOrders && (!user || !isGoogleAdmin) && (
             <div className="bg-white border border-blue-100 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs shadow-xs">
               <p className="text-slate-600">
                 <strong className="text-slate-900">Sync Live Storefront Orders:</strong> Sign in with
@@ -1270,6 +1407,44 @@ export function AdminDashboardView({
             </div>
           )}
 
+          {/* One-Click Remove Sample / Dummy Data Notice (Owner only) */}
+          {isOwnerRole && sampleLedgerCount > 0 && (
+            <div className="bg-amber-50 border border-amber-200 rounded-2xl px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs shadow-xs">
+              <p className="text-amber-950">
+                <strong>Sample Demo Data Active:</strong> {sampleLedgerCount} dummy sales entries
+                are currently showing in your dashboard totals and invoices.
+              </p>
+              {confirmClearMode === 'seed' ? (
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={clearingLedger}
+                    onClick={() => void handleClearLedger('seed')}
+                    className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer disabled:opacity-60"
+                  >
+                    {clearingLedger ? 'Removing...' : 'Yes, Remove All Dummy Rows'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setConfirmClearMode(null)}
+                    className="px-3 py-1.5 rounded-xl bg-white border border-amber-300 text-amber-950 font-semibold cursor-pointer"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setConfirmClearMode('seed')}
+                  className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 text-white font-bold cursor-pointer shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Remove Dummy List</span>
+                </button>
+              )}
+            </div>
+          )}
+
           {ledgerError && (
             <div
               role="alert"
@@ -1280,11 +1455,16 @@ export function AdminDashboardView({
           )}
 
           {/* Empty State Helper Card */}
-          {activeSection !== 'catalog' &&
+          {canViewLedger &&
+            activeSection !== 'catalog' &&
             activeSection !== 'offers' &&
             activeSection !== 'flash_sale' &&
             activeSection !== 'storefront_promos' &&
+            activeSection !== 'header_nav' &&
+            activeSection !== 'social_reviews' &&
             activeSection !== 'partners' &&
+            activeSection !== 'invoices' &&
+            activeSection !== 'team' &&
             unifiedRecords.length === 0 &&
             !loadingLedger && (
             <div className="bg-white rounded-2xl p-6 sm:p-8 text-center space-y-4 shadow-[0_12px_32px_-8px_rgba(15,23,42,0.07)] border border-slate-100">
@@ -1320,12 +1500,16 @@ export function AdminDashboardView({
             </div>
           )}
 
-          {/* ROW 1: 4 Muse-Style KPI Cards (Bold Number + % Delta + Right Blue Icon Square) */}
-          {activeSection !== 'catalog' &&
+          {/* ROW 1: 4 Muse-Style KPI Cards (Owner & Finance only) */}
+          {canViewLedger &&
+            activeSection !== 'catalog' &&
             activeSection !== 'offers' &&
             activeSection !== 'flash_sale' &&
             activeSection !== 'storefront_promos' &&
-            activeSection !== 'partners' && (
+            activeSection !== 'header_nav' &&
+            activeSection !== 'social_reviews' &&
+            activeSection !== 'partners' &&
+            activeSection !== 'team' && (
           <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
             <div className="bg-white rounded-2xl p-4 sm:p-5 shadow-[0_12px_28px_-10px_rgba(15,23,42,0.08)] border border-slate-100 flex items-center justify-between gap-3">
               <div className="min-w-0">
@@ -2047,6 +2231,37 @@ export function AdminDashboardView({
                       className="w-14 px-2 py-1 text-xs font-mono font-bold bg-slate-50 border border-slate-200 rounded-lg text-slate-800"
                     />
                   </label>
+
+                  {isOwnerRole &&
+                    ledgerEntries.length > 0 &&
+                    (confirmClearMode === 'all' ? (
+                      <div className="inline-flex items-center gap-1.5 ml-1">
+                        <button
+                          type="button"
+                          disabled={clearingLedger}
+                          onClick={() => void handleClearLedger('all')}
+                          className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold cursor-pointer disabled:opacity-60"
+                        >
+                          {clearingLedger ? 'Clearing...' : 'Confirm Clear All'}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearMode(null)}
+                          className="px-2.5 py-1.5 rounded-lg bg-slate-100 text-slate-700 text-xs font-semibold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearMode('all')}
+                        className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold cursor-pointer ml-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>Clear All Sales</span>
+                      </button>
+                    ))}
                 </div>
               </div>
 
@@ -2118,25 +2333,58 @@ export function AdminDashboardView({
                             {Math.abs(row.netProfitPkr).toLocaleString()}
                           </td>
                           <td className="py-3 text-right whitespace-nowrap">
-                            {row.source === 'ledger' ? (
+                            <div className="inline-flex items-center gap-1">
                               <button
                                 type="button"
-                                onClick={() => void handleDeleteEntry(row.id)}
-                                title="Delete entry"
-                                aria-label={`Delete ${row.orderRef}`}
-                                className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                onClick={() => {
+                                  if (row.source === 'ledger') {
+                                    const entry = ledgerEntries.find((e) => e.id === row.id);
+                                    if (entry) {
+                                      setActiveInvoice({
+                                        draft: invoiceDraftFromLedger(entry),
+                                        autoPrint: true,
+                                      });
+                                    }
+                                  } else {
+                                    const order = adminOrders.find(
+                                      (o) =>
+                                        o.orderId === row.orderRef ||
+                                        `fs-${o.orderId}` === row.id
+                                    );
+                                    if (order) {
+                                      setActiveInvoice({
+                                        draft: invoiceDraftFromOrder(order),
+                                        autoPrint: true,
+                                      });
+                                    }
+                                  }
+                                }}
+                                title="Print invoice / receipt"
+                                aria-label={`Print invoice for ${row.orderRef}`}
+                                className="p-1.5 rounded-lg text-[#1d4ed8] hover:bg-blue-50 cursor-pointer"
                               >
-                                <Trash2 className="w-3.5 h-3.5" />
+                                <Printer className="w-3.5 h-3.5" />
                               </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() => setActiveSection('orders')}
-                                className="text-[11px] font-bold text-[#1890ff] hover:underline cursor-pointer"
-                              >
-                                Manage
-                              </button>
-                            )}
+                              {row.source === 'ledger' ? (
+                                <button
+                                  type="button"
+                                  onClick={() => void handleDeleteEntry(row.id)}
+                                  title="Delete entry"
+                                  aria-label={`Delete ${row.orderRef}`}
+                                  className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => setActiveSection('orders')}
+                                  className="text-[11px] font-bold text-[#1890ff] hover:underline cursor-pointer"
+                                >
+                                  Manage
+                                </button>
+                              )}
+                            </div>
                           </td>
                         </tr>
                       ))
@@ -2231,7 +2479,7 @@ export function AdminDashboardView({
                         ))}
                       </div>
 
-                      <div className="flex items-center justify-between text-xs pt-1">
+                      <div className="flex flex-wrap items-center justify-between gap-2 text-xs pt-1">
                         <a
                           href={`https://wa.me/${order.customerPhone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
                             `Salam ${order.customerName}, update on your Naimal Book Shop order ${order.orderId} (PKR ${order.totalAmount.toLocaleString()}).`
@@ -2243,9 +2491,24 @@ export function AdminDashboardView({
                           <MessageCircle className="w-3.5 h-3.5" />
                           <span>WhatsApp {order.customerPhone}</span>
                         </a>
-                        <span className="font-mono font-bold text-sm text-[#1890ff]">
-                          Rs. {order.totalAmount.toLocaleString()}
-                        </span>
+                        <div className="flex items-center gap-2.5">
+                          <span className="font-mono font-bold text-sm text-[#1890ff]">
+                            Rs. {order.totalAmount.toLocaleString()}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setActiveInvoice({
+                                draft: invoiceDraftFromOrder(order),
+                                autoPrint: true,
+                              })
+                            }
+                            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1d4ed8] hover:bg-blue-700 text-white text-[11px] font-bold cursor-pointer"
+                          >
+                            <Printer className="w-3 h-3" />
+                            <span>Print Invoice</span>
+                          </button>
+                        </div>
                       </div>
                     </div>
                   ))}
@@ -2254,32 +2517,69 @@ export function AdminDashboardView({
             </div>
           )}
 
+          {/* INVOICES & PRINTABLE QUOTATIONS SECTION */}
+          {activeSection === 'invoices' && (
+            <AdminInvoicesManager
+              adminOrders={adminOrders}
+              adminQuotes={adminQuotes}
+              ledgerEntries={canViewLedger ? ledgerEntries : []}
+              canViewLedger={canViewLedger}
+              onOpenInvoice={(draft, autoPrint = false) =>
+                setActiveInvoice({ draft, autoPrint })
+              }
+            />
+          )}
+
           {/* BOOKS & PRICES MANAGER SECTION */}
-          {activeSection === 'catalog' && adminToken && (
+          {activeSection === 'catalog' && adminToken && canAccessSection(adminRole, 'catalog') && (
             <AdminCatalogManager adminToken={adminToken} onUnauthorized={onSignOutAdmin} />
           )}
 
           {/* OFFERS & DEALS POPUP MANAGER SECTION */}
-          {activeSection === 'offers' && adminToken && (
+          {activeSection === 'offers' && adminToken && canAccessSection(adminRole, 'offers') && (
             <AdminPromoManager adminToken={adminToken} onUnauthorized={onSignOutAdmin} />
           )}
 
           {/* FLASH SALE & COUNTDOWN MANAGER SECTION */}
-          {activeSection === 'flash_sale' && adminToken && (
+          {activeSection === 'flash_sale' && adminToken && canAccessSection(adminRole, 'flash_sale') && (
             <AdminFlashSaleManager adminToken={adminToken} onUnauthorized={onSignOutAdmin} />
           )}
 
           {/* MARQUEE, COMBOS & GRADE BUNDLES MANAGER SECTION */}
-          {activeSection === 'storefront_promos' && adminToken && (
-            <AdminStorefrontPromosManager
-              adminToken={adminToken}
-              onUnauthorized={onSignOutAdmin}
-            />
-          )}
+          {activeSection === 'storefront_promos' &&
+            adminToken &&
+            canAccessSection(adminRole, 'storefront_promos') && (
+              <AdminStorefrontPromosManager
+                adminToken={adminToken}
+                onUnauthorized={onSignOutAdmin}
+              />
+            )}
+
+          {/* HEADER TABS & CUSTOM BOOK LEVELS MANAGER SECTION (Owner Only) */}
+          {activeSection === 'header_nav' &&
+            adminToken &&
+            canAccessSection(adminRole, 'header_nav') && (
+              <AdminHeaderNavManager adminToken={adminToken} onUnauthorized={onSignOutAdmin} />
+            )}
+
+          {/* SOCIAL MEDIA, CUSTOMER REVIEWS & NEWSLETTER MANAGER */}
+          {activeSection === 'social_reviews' &&
+            adminToken &&
+            canAccessSection(adminRole, 'social_reviews') && (
+              <AdminSocialAndReviewsManager
+                adminToken={adminToken}
+                onUnauthorized={onSignOutAdmin}
+              />
+            )}
 
           {/* PARTNERS & LOGOS MANAGER SECTION */}
-          {activeSection === 'partners' && adminToken && (
+          {activeSection === 'partners' && adminToken && canAccessSection(adminRole, 'partners') && (
             <AdminPartnersManager adminToken={adminToken} onUnauthorized={onSignOutAdmin} />
+          )}
+
+          {/* TEAM & DEPARTMENT ACCESS MANAGER (Owner Only) */}
+          {activeSection === 'team' && adminToken && canManageTeam && (
+            <AdminTeamManager adminToken={adminToken} onUnauthorized={onSignOutAdmin} />
           )}
         </div>
       </div>
@@ -2495,6 +2795,14 @@ export function AdminDashboardView({
             </form>
           </div>
         </div>
+      )}
+
+      {activeInvoice && (
+        <InvoicePrintModal
+          initialDraft={activeInvoice.draft}
+          autoPrint={activeInvoice.autoPrint}
+          onClose={() => setActiveInvoice(null)}
+        />
       )}
     </div>
   );

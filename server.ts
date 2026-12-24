@@ -13,7 +13,36 @@ const __dirname = path.dirname(__filename);
 
 const PORT = process.env.NODE_ENV === 'production' ? Number(process.env.PORT) || 3000 : 3000;
 
-/** Lightweight gzip compression for JSON & text responses without extra dependencies. */
+/**
+ * Standard browser security headers.
+ * Omits X-Frame-Options intentionally so embedded preview environments continue working cleanly.
+ */
+function securityHeadersMiddleware(req: Request, res: Response, next: NextFunction) {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+  res.setHeader('X-DNS-Prefetch-Control', 'on');
+  if (
+    process.env.NODE_ENV === 'production' ||
+    String(req.headers['x-forwarded-proto'] || '').includes('https')
+  ) {
+    res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+}
+
+const COMPRESSIBLE_EXT_MIME: Record<string, string> = {
+  '.html': 'text/html; charset=utf-8',
+  '.js': 'application/javascript; charset=utf-8',
+  '.mjs': 'application/javascript; charset=utf-8',
+  '.css': 'text/css; charset=utf-8',
+  '.json': 'application/json; charset=utf-8',
+  '.svg': 'image/svg+xml',
+  '.xml': 'application/xml; charset=utf-8',
+  '.txt': 'text/plain; charset=utf-8',
+};
+
+/** Lightweight gzip compression for JSON API responses without extra dependencies. */
 function gzipJsonMiddleware(req: Request, res: Response, next: NextFunction) {
   const acceptEncoding = String(req.headers['accept-encoding'] || '');
   if (!acceptEncoding.includes('gzip')) {
@@ -72,16 +101,82 @@ function setStaticAssetCache(res: Response, filePath: string) {
   if (/\.(js|css)$/i.test(filePath)) {
     res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
   }
+  if (/\.(xml|txt)$/i.test(filePath)) {
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+  }
+}
+
+/** Gzip middleware for static text assets (HTML, JS, CSS, SVG, XML, TXT) in production. */
+function createStaticGzipMiddleware(distDir: string) {
+  const resolvedBase = path.resolve(distDir);
+  return (req: Request, res: Response, next: NextFunction) => {
+    if (req.method !== 'GET' && req.method !== 'HEAD') {
+      next();
+      return;
+    }
+    const acceptEncoding = String(req.headers['accept-encoding'] || '');
+    if (!acceptEncoding.includes('gzip')) {
+      next();
+      return;
+    }
+    const cleanPath = req.path === '/' ? '/index.html' : req.path;
+    const ext = path.extname(cleanPath).toLowerCase();
+    const mime = COMPRESSIBLE_EXT_MIME[ext];
+    if (!mime) {
+      next();
+      return;
+    }
+
+    const relativeTarget = cleanPath.replace(/^\/+/, '');
+    const filePath = path.resolve(resolvedBase, relativeTarget);
+    if (!filePath.startsWith(resolvedBase + path.sep)) {
+      next();
+      return;
+    }
+
+    fs.stat(filePath, (statErr, stats) => {
+      if (statErr || !stats.isFile() || stats.size < 512) {
+        next();
+        return;
+      }
+      fs.readFile(filePath, (readErr, raw) => {
+        if (readErr || res.headersSent || res.writableEnded) {
+          if (!res.headersSent) next();
+          return;
+        }
+        zlib.gzip(raw, (err, compressed) => {
+          if (err || res.headersSent || res.writableEnded) {
+            if (!res.headersSent) next();
+            return;
+          }
+          setStaticAssetCache(res, filePath);
+          res.setHeader('Content-Type', mime);
+          res.setHeader('Content-Encoding', 'gzip');
+          res.setHeader('Vary', 'Accept-Encoding');
+          res.setHeader('Content-Length', String(compressed.length));
+          if (req.method === 'HEAD') {
+            res.status(200).end();
+            return;
+          }
+          res.status(200).end(compressed);
+        });
+      });
+    });
+  };
 }
 
 async function createApp() {
   const app = express();
   app.disable('x-powered-by');
+  app.use(securityHeadersMiddleware);
   app.use(gzipJsonMiddleware);
 
   const smallJsonParser = express.json({ limit: '64kb' });
   app.use((req, res, next) => {
-    if (req.path === '/api/admin/catalog/upload-image') {
+    if (
+      req.path === '/api/admin/catalog/upload-image' ||
+      req.path === '/api/admin/catalog/bulk-import'
+    ) {
       next();
       return;
     }
@@ -113,20 +208,39 @@ async function createApp() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
+    app.use(createStaticGzipMiddleware(distDir));
     app.use(
       express.static(distDir, {
         maxAge: '7d',
         setHeaders: setStaticAssetCache,
       })
     );
-    app.get('*', (_req: Request, res: Response) => {
+    app.get('*', (req: Request, res: Response) => {
       const indexHtml = path.join(distDir, 'index.html');
-      if (fs.existsSync(indexHtml)) {
+      fs.readFile(indexHtml, (readErr, raw) => {
+        if (readErr) {
+          res.status(404).send('Build output not found. Run npm run build first.');
+          return;
+        }
         res.setHeader('Cache-Control', 'no-cache');
-        res.sendFile(indexHtml);
-      } else {
-        res.status(404).send('Build output not found. Run npm run build first.');
-      }
+        const acceptEncoding = String(req.headers['accept-encoding'] || '');
+        if (acceptEncoding.includes('gzip')) {
+          zlib.gzip(raw, (err, compressed) => {
+            if (err || res.headersSent || res.writableEnded) {
+              if (!res.headersSent) res.sendFile(indexHtml);
+              return;
+            }
+            res.setHeader('Content-Type', 'text/html; charset=utf-8');
+            res.setHeader('Content-Encoding', 'gzip');
+            res.setHeader('Vary', 'Accept-Encoding');
+            res.setHeader('Content-Length', String(compressed.length));
+            res.end(compressed);
+          });
+          return;
+        }
+        res.setHeader('Content-Type', 'text/html; charset=utf-8');
+        res.end(raw);
+      });
     });
   }
 

@@ -195,7 +195,7 @@ export function CartDrawer({
                   className="w-full py-3 px-4 inline-flex items-center justify-center gap-2 text-sm font-bold text-ink-950 bg-gold-400 hover:bg-gold-500 rounded-lg transition-colors"
                 >
                   <MessageCircle className="w-4 h-4" aria-hidden="true" />
-                  <span>Send Order Copy on WhatsApp (+3412170973)</span>
+                  <span>Send Order Copy on WhatsApp (+92 341 2170973)</span>
                 </a>
               )}
               <button

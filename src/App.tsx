@@ -20,15 +20,19 @@ import { InstitutionalClientsSection } from './components/InstitutionalClientsSe
 import { OfficeStationerySection } from './components/OfficeStationerySection';
 import { RequestBookSection } from './components/RequestBookSection';
 import { ServicesAndBulkSection } from './components/ServicesAndBulkSection';
+import { TestimonialsSection } from './components/TestimonialsSection';
 import { CatalogProvider, useCatalog } from './contexts/CatalogContext';
 import { FirebaseProvider, useFirebase } from './contexts/FirebaseContext';
-import { BookCategory, BookItem, CartItem, StorePage } from './types/books';
+import { AdminRole, BookCategory, BookItem, CartItem, StorePage } from './types/books';
 
 const AdminDashboardView = lazy(() =>
   import('./components/AdminDashboardView').then((m) => ({ default: m.AdminDashboardView }))
 );
 const DepartmentPageView = lazy(() =>
   import('./components/DepartmentPageView').then((m) => ({ default: m.DepartmentPageView }))
+);
+const CustomLevelPageView = lazy(() =>
+  import('./components/CustomLevelPageView').then((m) => ({ default: m.CustomLevelPageView }))
 );
 const OfficeStationeryPageView = lazy(() =>
   import('./components/OfficeStationeryPageView').then((m) => ({
@@ -84,8 +88,21 @@ function parsePageFromHash(): StorePage {
   return 'home';
 }
 
+function parseCustomLevelFromHash(): string | null {
+  if (typeof window === 'undefined') return null;
+  const hash = window.location.hash;
+  if (hash.toLowerCase().startsWith('#level-')) {
+    const id = hash.slice(7).trim();
+    return id.length >= 2 ? id : null;
+  }
+  return null;
+}
+
 function StorefrontApp() {
   const [activePage, setActivePage] = useState<StorePage>(parsePageFromHash);
+  const [activeCustomLevelId, setActiveCustomLevelId] = useState<string | null>(
+    parseCustomLevelFromHash
+  );
   const [selectedCategory, setSelectedCategory] = useState<BookCategory | 'All'>('All');
   const [searchQuery, setSearchQuery] = useState('');
   const [shelfTab, setShelfTab] = useState<ShelfTab>('all');
@@ -109,7 +126,7 @@ function StorefrontApp() {
   });
 
   const { isAdmin, adminAlertMessage, dismissAdminAlert } = useFirebase();
-  const { promoPopup } = useCatalog();
+  const { promoPopup, headerNav } = useCatalog();
   const [cartOpen, setCartOpen] = useState(false);
   const [chatOpen, setChatOpen] = useState(false);
   const [bulkQuoteOpen, setBulkQuoteOpen] = useState(false);
@@ -121,16 +138,20 @@ function StorefrontApp() {
   const [promoAutoHandledVersion, setPromoAutoHandledVersion] = useState<string | null>(null);
   const [adminToken, setAdminToken] = useState<string | null>(null);
   const [adminUsername, setAdminUsername] = useState<string | null>(null);
+  const [adminRole, setAdminRole] = useState<AdminRole>('owner');
+  const [adminDisplayName, setAdminDisplayName] = useState<string | null>(null);
 
   useEffect(() => {
     const onHashChange = () => {
       setActivePage(parsePageFromHash());
+      setActiveCustomLevelId(parseCustomLevelFromHash());
     };
     window.addEventListener('hashchange', onHashChange);
     return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   const handleNavigatePage = (page: StorePage) => {
+    setActiveCustomLevelId(null);
     setActivePage(page);
     if (typeof window !== 'undefined') {
       const nextHash = PAGE_HASH_MAP[page];
@@ -140,6 +161,22 @@ function StorefrontApp() {
       window.scrollTo({ top: 0, behavior: 'smooth' });
     }
   };
+
+  const handleSelectCustomLevel = (levelId: string) => {
+    setActiveCustomLevelId(levelId);
+    setActivePage('home');
+    if (typeof window !== 'undefined') {
+      const nextHash = `#level-${levelId}`;
+      if (window.location.hash !== nextHash) {
+        window.history.pushState(null, '', nextHash);
+      }
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+  };
+
+  const activeCustomLevel = activeCustomLevelId
+    ? headerNav.items.find((item) => item.isCustom && item.id === activeCustomLevelId) ?? null
+    : null;
 
   useEffect(() => {
     try {
@@ -301,7 +338,9 @@ function StorefrontApp() {
     <div className="min-h-screen flex flex-col bg-surface-canvas text-ink-950">
       <Header
         activePage={activePage}
+        activeCustomLevelId={activeCustomLevel?.id ?? null}
         onNavigatePage={handleNavigatePage}
+        onSelectCustomLevel={handleSelectCustomLevel}
         cartCount={totalBagCount}
         cartSubtotal={cartSubtotal}
         wishlistCount={wishlistIds.length}
@@ -325,7 +364,26 @@ function StorefrontApp() {
       />
 
       <main className="flex-1">
-        {activePage === 'home' ? (
+        {activeCustomLevel ? (
+          <Suspense
+            fallback={
+              <div className="min-h-[60vh] flex items-center justify-center text-sm font-medium text-royal-700">
+                Loading {activeCustomLevel.label}...
+              </div>
+            }
+          >
+            <CustomLevelPageView
+              level={activeCustomLevel}
+              searchQuery={searchQuery}
+              wishlistIds={wishlistIds}
+              onNavigatePage={handleNavigatePage}
+              onToggleWishlist={handleToggleWishlist}
+              onAddToCart={(book) => handleAddToCart(book, 1)}
+              onInspectBook={(book) => setInspectedBook(book)}
+              onOpenBulkQuote={() => setBulkQuoteOpen(true)}
+            />
+          </Suspense>
+        ) : activePage === 'home' ? (
           <>
             <HeroSection
               onOpenBulkQuote={() => setBulkQuoteOpen(true)}
@@ -379,6 +437,8 @@ function StorefrontApp() {
 
             <ServicesAndBulkSection onOpenBulkQuote={() => setBulkQuoteOpen(true)} />
 
+            <TestimonialsSection />
+
             <ContactSection />
           </>
         ) : activePage === 'admin' ? (
@@ -392,13 +452,19 @@ function StorefrontApp() {
             <AdminDashboardView
               adminToken={adminToken}
               adminUsername={adminUsername}
-              onAuthenticated={(token, username) => {
+              adminRole={adminRole}
+              adminDisplayName={adminDisplayName}
+              onAuthenticated={(token, username, role = 'owner', displayName = null) => {
                 setAdminToken(token);
                 setAdminUsername(username);
+                setAdminRole(role);
+                setAdminDisplayName(displayName);
               }}
               onSignOutAdmin={() => {
                 setAdminToken(null);
                 setAdminUsername(null);
+                setAdminRole('owner');
+                setAdminDisplayName(null);
               }}
               onNavigatePage={handleNavigatePage}
               onOpenFulfillmentDesk={() => {
@@ -449,6 +515,7 @@ function StorefrontApp() {
 
       <Footer
         onNavigatePage={handleNavigatePage}
+        onSelectCustomLevel={handleSelectCustomLevel}
         onSelectCategory={(cat) => {
           handleNavigatePage('home');
           setSelectedCategory(cat);

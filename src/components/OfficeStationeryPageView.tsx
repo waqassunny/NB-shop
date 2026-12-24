@@ -266,7 +266,7 @@ export function OfficeStationeryPageView({
               </h2>
               <p className="mt-2 text-sm text-slate-600 max-w-md mx-auto">
                 Need a custom corporate SKU, branded diary, or specific printer toner? Contact our
-                corporate desk directly on WhatsApp +3412170973.
+                corporate desk directly on WhatsApp +92 341 2170973.
               </p>
               <button
                 type="button"

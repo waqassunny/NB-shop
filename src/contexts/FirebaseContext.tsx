@@ -1,29 +1,13 @@
-import React, { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import {
-  User,
-  onAuthStateChanged,
-  signInWithPopup,
-  signOut,
-} from 'firebase/auth';
-import {
-  collection,
-  doc,
-  getDoc,
-  limit,
-  onSnapshot,
-  query,
-  serverTimestamp,
-  setDoc,
-  updateDoc,
-} from 'firebase/firestore';
-import {
-  ADMIN_EMAIL,
-  OperationType,
-  auth,
-  db,
-  googleProvider,
-  handleFirestoreError,
-} from '../lib/firebase';
+import React, {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
+import type { User } from 'firebase/auth';
 import {
   AccountType,
   BookOrder,
@@ -33,11 +17,32 @@ import {
   VALIDATION_LIMITS,
 } from '../types/books';
 
+const AUTH_SESSION_FLAG_KEY = 'nbs_auth_active';
+
 interface RegistrationInput {
   displayName: string;
   accountType: AccountType;
   institutionName?: string;
   phone?: string;
+}
+
+interface FirebaseModules {
+  fb: typeof import('../lib/firebase');
+  authMod: typeof import('firebase/auth');
+  fsMod: typeof import('firebase/firestore');
+}
+
+let cachedModulesPromise: Promise<FirebaseModules> | null = null;
+
+function loadFirebaseModules(): Promise<FirebaseModules> {
+  if (!cachedModulesPromise) {
+    cachedModulesPromise = Promise.all([
+      import('../lib/firebase'),
+      import('firebase/auth'),
+      import('firebase/firestore'),
+    ]).then(([fb, authMod, fsMod]) => ({ fb, authMod, fsMod }));
+  }
+  return cachedModulesPromise;
 }
 
 function getTimestampMillis(ts: unknown): number {
@@ -48,6 +53,28 @@ function getTimestampMillis(ts: unknown): number {
   return 0;
 }
 
+function setAuthSessionFlag(active: boolean) {
+  try {
+    if (active) {
+      localStorage.setItem(AUTH_SESSION_FLAG_KEY, '1');
+    } else {
+      localStorage.removeItem(AUTH_SESSION_FLAG_KEY);
+    }
+  } catch {
+    // Ignore storage access errors in restricted contexts
+  }
+}
+
+function shouldAutoHydrateAuth(): boolean {
+  if (typeof window === 'undefined') return false;
+  if (window.location.hash.toLowerCase() === '#admin-dashboard') return true;
+  try {
+    return localStorage.getItem(AUTH_SESSION_FLAG_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
 interface FirebaseContextValue {
   authReady: boolean;
   user: User | null;
@@ -56,6 +83,8 @@ interface FirebaseContextValue {
   isAdmin: boolean;
   needsRegistration: boolean;
   authError: string | null;
+  signingIn: boolean;
+  clearAuthError: () => void;
   adminOrders: BookOrder[];
   adminQuotes: BulkQuotation[];
   adminInquiries: ContactInquiry[];
@@ -74,149 +103,228 @@ interface FirebaseContextValue {
 const FirebaseContext = createContext<FirebaseContextValue | null>(null);
 
 export function FirebaseProvider({ children }: { children: React.ReactNode }) {
-  const [authReady, setAuthReady] = useState(false);
+  const [authReady, setAuthReady] = useState(true);
+  const [firebaseInitialized, setFirebaseInitialized] = useState(false);
+  const [adminEmail, setAdminEmail] = useState('naimalenterprices2026@gmail.com');
   const [user, setUser] = useState<User | null>(null);
   const [userProfile, setUserProfile] = useState<UserProfile | null>(null);
   const [profileLoading, setProfileLoading] = useState(false);
   const [needsRegistration, setNeedsRegistration] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
 
   const [adminOrders, setAdminOrders] = useState<BookOrder[]>([]);
   const [adminQuotes, setAdminQuotes] = useState<BulkQuotation[]>([]);
   const [adminInquiries, setAdminInquiries] = useState<ContactInquiry[]>([]);
   const [adminAlertMessage, setAdminAlertMessage] = useState<string | null>(null);
+
   const initialOrdersLoadedRef = useRef(false);
+  const authUnsubRef = useRef<(() => void) | null>(null);
+  const initInFlightRef = useRef<Promise<FirebaseModules> | null>(null);
+  const mountedRef = useRef(true);
 
   useEffect(() => {
-    const unsubscribe = onAuthStateChanged(auth, async (firebaseUser) => {
-      setUser(firebaseUser);
-      setAuthReady(true);
-
-      if (!firebaseUser) {
-        setUserProfile(null);
-        setNeedsRegistration(false);
-        setAdminOrders([]);
-        setAdminQuotes([]);
-        setAdminInquiries([]);
-        setAdminAlertMessage(null);
-        initialOrdersLoadedRef.current = false;
-        return;
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+      if (authUnsubRef.current) {
+        authUnsubRef.current();
+        authUnsubRef.current = null;
       }
-
-      setProfileLoading(true);
-      const userPath = `users/${firebaseUser.uid}`;
-      try {
-        const snap = await getDoc(doc(db, 'users', firebaseUser.uid));
-        if (snap.exists()) {
-          setUserProfile(snap.data() as UserProfile);
-          setNeedsRegistration(false);
-        } else {
-          setUserProfile(null);
-          setNeedsRegistration(true);
-        }
-      } catch (err) {
-        console.error('Error loading user profile:', err);
-        setUserProfile(null);
-        setNeedsRegistration(false);
-        if (err instanceof Error && err.message.includes('Missing or insufficient permissions')) {
-          try {
-            handleFirestoreError(err, OperationType.GET, userPath);
-          } catch (formatted) {
-            setAuthError(formatted instanceof Error ? formatted.message : 'Profile load failed');
-          }
-        }
-      } finally {
-        setProfileLoading(false);
-      }
-    });
-
-    return unsubscribe;
+    };
   }, []);
+
+  const ensureFirebaseReady = useCallback(async (): Promise<FirebaseModules> => {
+    if (initInFlightRef.current) {
+      return initInFlightRef.current;
+    }
+
+    const promise = (async () => {
+      const mods = await loadFirebaseModules();
+      if (!mountedRef.current) return mods;
+
+      setAdminEmail(mods.fb.ADMIN_EMAIL);
+
+      if (!authUnsubRef.current) {
+        authUnsubRef.current = mods.authMod.onAuthStateChanged(
+          mods.fb.auth,
+          async (firebaseUser) => {
+            if (!mountedRef.current) return;
+            setUser(firebaseUser);
+            setAuthReady(true);
+
+            if (!firebaseUser) {
+              setAuthSessionFlag(false);
+              setUserProfile(null);
+              setNeedsRegistration(false);
+              setAdminOrders([]);
+              setAdminQuotes([]);
+              setAdminInquiries([]);
+              setAdminAlertMessage(null);
+              initialOrdersLoadedRef.current = false;
+              return;
+            }
+
+            setAuthSessionFlag(true);
+            setProfileLoading(true);
+            const userPath = `users/${firebaseUser.uid}`;
+            try {
+              const snap = await mods.fsMod.getDoc(
+                mods.fsMod.doc(mods.fb.db, 'users', firebaseUser.uid)
+              );
+              if (!mountedRef.current) return;
+              if (snap.exists()) {
+                setUserProfile(snap.data() as UserProfile);
+                setNeedsRegistration(false);
+              } else {
+                setUserProfile(null);
+                setNeedsRegistration(true);
+              }
+            } catch (err) {
+              console.error('Error loading user profile:', err);
+              if (!mountedRef.current) return;
+              setUserProfile(null);
+              setNeedsRegistration(false);
+              if (
+                err instanceof Error &&
+                err.message.includes('Missing or insufficient permissions')
+              ) {
+                try {
+                  mods.fb.handleFirestoreError(err, mods.fb.OperationType.GET, userPath);
+                } catch (formatted) {
+                  setAuthError(
+                    formatted instanceof Error ? formatted.message : 'Profile load failed'
+                  );
+                }
+              }
+            } finally {
+              if (mountedRef.current) {
+                setProfileLoading(false);
+              }
+            }
+          }
+        );
+      }
+
+      setFirebaseInitialized(true);
+      return mods;
+    })();
+
+    initInFlightRef.current = promise;
+    return promise;
+  }, []);
+
+  // Only load Firebase automatically for returning signed-in sessions or the Admin route
+  useEffect(() => {
+    if (shouldAutoHydrateAuth()) {
+      setAuthReady(false);
+      void ensureFirebaseReady();
+      return;
+    }
+
+    const onHashChange = () => {
+      if (window.location.hash.toLowerCase() === '#admin-dashboard') {
+        void ensureFirebaseReady();
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, [ensureFirebaseReady]);
 
   const isAdmin =
     Boolean(user?.emailVerified) &&
-    (user?.email === ADMIN_EMAIL || userProfile?.role === 'admin');
+    (user?.email === adminEmail || userProfile?.role === 'admin');
 
   // Real-time admin listeners for instant on-screen order/quote/inquiry intimation
   useEffect(() => {
-    if (!authReady || !user || !isAdmin) {
+    if (!firebaseInitialized || !authReady || !user || !isAdmin) {
       setAdminOrders([]);
       setAdminQuotes([]);
       setAdminInquiries([]);
       return;
     }
 
+    let cancelled = false;
+    let unsubOrders: (() => void) | null = null;
+    let unsubQuotes: (() => void) | null = null;
+    let unsubInquiries: (() => void) | null = null;
+
     initialOrdersLoadedRef.current = false;
 
-    const unsubOrders = onSnapshot(
-      query(collection(db, 'orders'), limit(50)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => d.data() as BookOrder)
-          .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
+    void loadFirebaseModules().then(({ fb, fsMod }) => {
+      if (cancelled) return;
 
-        setAdminOrders(list);
+      unsubOrders = fsMod.onSnapshot(
+        fsMod.query(fsMod.collection(fb.db, 'orders'), fsMod.limit(50)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as BookOrder)
+            .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
 
-        if (!initialOrdersLoadedRef.current) {
-          initialOrdersLoadedRef.current = true;
-          const pending = list.filter((o) => o.status === 'pending');
-          if (pending.length > 0) {
-            setAdminAlertMessage(
-              `You have ${pending.length} pending customer ${
-                pending.length === 1 ? 'order' : 'orders'
-              } waiting in Fulfillment Desk.`
-            );
+          setAdminOrders(list);
+
+          if (!initialOrdersLoadedRef.current) {
+            initialOrdersLoadedRef.current = true;
+            const pending = list.filter((o) => o.status === 'pending');
+            if (pending.length > 0) {
+              setAdminAlertMessage(
+                `You have ${pending.length} pending customer ${
+                  pending.length === 1 ? 'order' : 'orders'
+                } waiting in Fulfillment Desk.`
+              );
+            }
+          } else {
+            const addedOrders = snap
+              .docChanges()
+              .filter((c) => c.type === 'added')
+              .map((c) => c.doc.data() as BookOrder);
+            if (addedOrders.length > 0) {
+              const newest = addedOrders[0];
+              setAdminAlertMessage(
+                `New Order Received: ${newest.customerName} (Rs. ${newest.totalAmount.toLocaleString()})`
+              );
+            }
           }
-        } else {
-          const addedOrders = snap
-            .docChanges()
-            .filter((c) => c.type === 'added')
-            .map((c) => c.doc.data() as BookOrder);
-          if (addedOrders.length > 0) {
-            const newest = addedOrders[0];
-            setAdminAlertMessage(
-              `New Order Received: ${newest.customerName} (Rs. ${newest.totalAmount.toLocaleString()})`
-            );
-          }
+        },
+        (err) => {
+          console.error('Admin orders listener error:', err);
         }
-      },
-      (err) => {
-        console.error('Admin orders listener error:', err);
-      }
-    );
+      );
 
-    const unsubQuotes = onSnapshot(
-      query(collection(db, 'bulkQuotes'), limit(50)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => d.data() as BulkQuotation)
-          .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
-        setAdminQuotes(list);
-      },
-      (err) => {
-        console.error('Admin quotes listener error:', err);
-      }
-    );
+      unsubQuotes = fsMod.onSnapshot(
+        fsMod.query(fsMod.collection(fb.db, 'bulkQuotes'), fsMod.limit(50)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as BulkQuotation)
+            .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
+          setAdminQuotes(list);
+        },
+        (err) => {
+          console.error('Admin quotes listener error:', err);
+        }
+      );
 
-    const unsubInquiries = onSnapshot(
-      query(collection(db, 'contactInquiries'), limit(50)),
-      (snap) => {
-        const list = snap.docs
-          .map((d) => d.data() as ContactInquiry)
-          .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
-        setAdminInquiries(list);
-      },
-      (err) => {
-        console.error('Admin inquiries listener error:', err);
-      }
-    );
+      unsubInquiries = fsMod.onSnapshot(
+        fsMod.query(fsMod.collection(fb.db, 'contactInquiries'), fsMod.limit(50)),
+        (snap) => {
+          const list = snap.docs
+            .map((d) => d.data() as ContactInquiry)
+            .sort((a, b) => getTimestampMillis(b.createdAt) - getTimestampMillis(a.createdAt));
+          setAdminInquiries(list);
+        },
+        (err) => {
+          console.error('Admin inquiries listener error:', err);
+        }
+      );
+    });
 
     return () => {
-      unsubOrders();
-      unsubQuotes();
-      unsubInquiries();
+      cancelled = true;
+      unsubOrders?.();
+      unsubQuotes?.();
+      unsubInquiries?.();
     };
-  }, [authReady, user, isAdmin]);
+  }, [firebaseInitialized, authReady, user, isAdmin]);
 
   const pendingOrdersCount = useMemo(
     () => adminOrders.filter((o) => o.status === 'pending').length,
@@ -234,21 +342,55 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
 
   const signInWithGoogle = async (): Promise<User | null> => {
     setAuthError(null);
+    setSigningIn(true);
     try {
-      const credential = await signInWithPopup(auth, googleProvider);
+      const { fb, authMod } = await ensureFirebaseReady();
+      const credential = await authMod.signInWithPopup(fb.auth, fb.googleProvider);
+      setAuthSessionFlag(true);
       return credential.user;
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Unable to sign in with Google.';
-      if (!msg.includes('popup-closed-by-user')) {
-        setAuthError(msg);
+      const code =
+        err && typeof err === 'object' && 'code' in err
+          ? String((err as { code?: unknown }).code)
+          : '';
+      const rawMsg = err instanceof Error ? err.message : 'Unable to sign in with Google.';
+
+      if (code === 'auth/popup-closed-by-user' || rawMsg.includes('popup-closed-by-user')) {
+        return null;
+      }
+      if (code === 'auth/cancelled-popup-request') {
+        return null;
+      }
+      if (code === 'auth/popup-blocked') {
+        setAuthError(
+          'Your browser blocked the Google Sign-In popup. Please allow popups for this site and click "Continue with Google Sign-In" again.'
+        );
+      } else if (code === 'auth/unauthorized-domain') {
+        setAuthError(
+          'This website domain is not yet authorized for Google Sign-In in Firebase Console (Authentication → Settings → Authorized domains). Please add this domain and try again.'
+        );
+      } else if (code === 'auth/operation-not-allowed') {
+        setAuthError(
+          'Google Sign-In is currently disabled in Firebase Console. Please enable the Google sign-in provider and retry.'
+        );
+      } else if (code === 'auth/network-request-failed') {
+        setAuthError(
+          'Network error while connecting to Google Sign-In. Please check your internet connection and try again.'
+        );
+      } else {
+        setAuthError(rawMsg);
       }
       return null;
+    } finally {
+      setSigningIn(false);
     }
   };
 
   const signOutUser = async () => {
     setAuthError(null);
-    await signOut(auth);
+    const { fb, authMod } = await ensureFirebaseReady();
+    await authMod.signOut(fb.auth);
+    setAuthSessionFlag(false);
     setUserProfile(null);
     setNeedsRegistration(false);
     setAdminOrders([]);
@@ -258,29 +400,32 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
   };
 
   const saveUserProfile = async (input: RegistrationInput): Promise<UserProfile> => {
-    if (!auth.currentUser) {
+    const { fb, fsMod } = await ensureFirebaseReady();
+    if (!fb.auth.currentUser) {
       throw new Error('You must be signed in with Google to save your registration.');
     }
-    const uid = auth.currentUser.uid;
-    const email = (auth.currentUser.email || '').trim().slice(0, VALIDATION_LIMITS.EMAIL_MAX);
+    const uid = fb.auth.currentUser.uid;
+    const email = (fb.auth.currentUser.email || '').trim().slice(0, VALIDATION_LIMITS.EMAIL_MAX);
     const displayName = input.displayName.trim().slice(0, VALIDATION_LIMITS.NAME_MAX);
-    const institutionName = input.institutionName?.trim().slice(0, VALIDATION_LIMITS.INSTITUTION_MAX);
+    const institutionName = input.institutionName
+      ?.trim()
+      .slice(0, VALIDATION_LIMITS.INSTITUTION_MAX);
     const phone = input.phone?.trim().slice(0, VALIDATION_LIMITS.PHONE_MAX);
 
     if (displayName.length < 1) {
       throw new Error('Please enter your full name.');
     }
 
-    const userRef = doc(db, 'users', uid);
+    const userRef = fsMod.doc(fb.db, 'users', uid);
     const path = `users/${uid}`;
 
     try {
-      const existingSnap = await getDoc(userRef);
+      const existingSnap = await fsMod.getDoc(userRef);
       if (existingSnap.exists()) {
         const updatePayload: Record<string, unknown> = {
           displayName,
           accountType: input.accountType,
-          updatedAt: serverTimestamp(),
+          updatedAt: fsMod.serverTimestamp(),
         };
         if (institutionName) {
           updatePayload.institutionName = institutionName;
@@ -288,7 +433,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         if (phone) {
           updatePayload.phone = phone;
         }
-        await updateDoc(userRef, updatePayload);
+        await fsMod.updateDoc(userRef, updatePayload);
         const updatedProfile: UserProfile = {
           ...(existingSnap.data() as UserProfile),
           displayName,
@@ -306,8 +451,8 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
           email,
           accountType: input.accountType,
           role: 'customer',
-          createdAt: serverTimestamp(),
-          updatedAt: serverTimestamp(),
+          createdAt: fsMod.serverTimestamp(),
+          updatedAt: fsMod.serverTimestamp(),
         };
         if (institutionName) {
           newProfile.institutionName = institutionName;
@@ -315,7 +460,7 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         if (phone) {
           newProfile.phone = phone;
         }
-        await setDoc(userRef, newProfile);
+        await fsMod.setDoc(userRef, newProfile);
         const savedProfile: UserProfile = {
           uid,
           displayName,
@@ -330,7 +475,8 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         return savedProfile;
       }
     } catch (err) {
-      handleFirestoreError(err, OperationType.WRITE, path);
+      fb.handleFirestoreError(err, fb.OperationType.WRITE, path);
+      throw err;
     }
   };
 
@@ -344,6 +490,8 @@ export function FirebaseProvider({ children }: { children: React.ReactNode }) {
         isAdmin,
         needsRegistration,
         authError,
+        signingIn,
+        clearAuthError: () => setAuthError(null),
         adminOrders,
         adminQuotes,
         adminInquiries,

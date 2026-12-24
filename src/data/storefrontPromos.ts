@@ -3,7 +3,7 @@ import type { StorefrontPromosConfig } from '../types/books';
 export const DEFAULT_STOREFRONT_PROMOS: StorefrontPromosConfig = {
   marquee: {
     enabled: true,
-    whatsappLabel: 'WhatsApp: +3412170973',
+    whatsappLabel: 'WhatsApp: +92 341 2170973',
     items: [
       {
         id: 'mq-delivery',
@@ -31,7 +31,7 @@ export const DEFAULT_STOREFRONT_PROMOS: StorefrontPromosConfig = {
       {
         id: 'mq-bulk',
         highlight: 'School Bulk Supply:',
-        text: 'Special Institutional Discounts · Call / WhatsApp +3412170973',
+        text: 'Special Institutional Discounts · Call / WhatsApp +92 341 2170973',
         tone: 'gold',
       },
     ],

@@ -113,6 +113,34 @@ export interface UserProfile {
   updatedAt?: unknown;
 }
 
+export type AdminRole = 'owner' | 'finance' | 'procurement' | 'sales';
+export type StaffRole = Exclude<AdminRole, 'owner'>;
+
+export type AdminSidebarSection =
+  | 'overview'
+  | 'ledger'
+  | 'orders'
+  | 'invoices'
+  | 'analytics'
+  | 'catalog'
+  | 'offers'
+  | 'flash_sale'
+  | 'storefront_promos'
+  | 'header_nav'
+  | 'social_reviews'
+  | 'partners'
+  | 'team';
+
+export interface StaffAccount {
+  id: string;
+  username: string;
+  fullName: string;
+  role: StaffRole;
+  active: boolean;
+  createdAt: string;
+  updatedAt?: string;
+}
+
 export type OrderStatus = 'pending' | 'confirmed' | 'dispatched' | 'delivered' | 'returned';
 export type PaymentMethod = 'cash_on_delivery' | 'institutional_invoice';
 
@@ -249,6 +277,66 @@ export interface StorefrontPromosConfig {
   combos: ComboDealConfig[];
   gradeBundles: GradeBundleConfig[];
   updatedAtMs?: number;
+}
+
+export type HeaderLevelAccentTone = 'royal' | 'gold' | 'emerald' | 'navy';
+
+export interface HeaderNavLinkConfig {
+  id: string;
+  label: string;
+  shortLabel: string;
+  enabled: boolean;
+  isCustom: boolean;
+  kicker?: string;
+  description?: string;
+  accentTone?: HeaderLevelAccentTone;
+  categories?: BookCategory[];
+  bookIds?: string[];
+}
+
+export interface HeaderNavConfig {
+  items: HeaderNavLinkConfig[];
+  updatedAtMs?: number;
+}
+
+export type SocialPlatform = 'facebook' | 'instagram' | 'tiktok' | 'youtube' | 'whatsapp';
+
+export interface SocialLinkItem {
+  id: string;
+  platform: SocialPlatform;
+  label: string;
+  handle: string;
+  url: string;
+  enabled: boolean;
+}
+
+export interface SocialLinksConfig {
+  items: SocialLinkItem[];
+  updatedAtMs?: number;
+}
+
+export interface TestimonialItem {
+  id: string;
+  name: string;
+  role: string;
+  location: string;
+  rating: number;
+  quote: string;
+  verifiedTag?: string;
+}
+
+export interface TestimonialsConfig {
+  enabled: boolean;
+  headline: string;
+  subtitle: string;
+  items: TestimonialItem[];
+  updatedAtMs?: number;
+}
+
+export interface NewsletterSubscriber {
+  id: string;
+  email: string;
+  subscribedAtIso: string;
 }
 
 export type PartnerCrestStyle =

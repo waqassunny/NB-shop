@@ -156,7 +156,7 @@ export function RequestBookSection() {
               ))}
               <div className="pt-2">
                 <p className="text-[11px] font-mono text-gold-400 uppercase tracking-wider">
-                  WhatsApp Desk: +3412170973
+                  WhatsApp Desk: +92 341 2170973
                 </p>
               </div>
             </div>

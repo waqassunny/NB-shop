@@ -5,25 +5,44 @@ import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { ALL_CATEGORIES, CATALOG_BOOKS } from '../src/data/catalog.ts';
+import {
+  ADMIN_ROLE_DEFINITIONS,
+  isValidAdminRole,
+  isValidStaffRole,
+} from '../src/data/adminRoles.ts';
+import { BUILT_IN_HEADER_IDS, DEFAULT_HEADER_NAV } from '../src/data/headerNav.ts';
 import { DEFAULT_PARTNERS } from '../src/data/partners.ts';
+import { DEFAULT_SOCIAL_LINKS, DEFAULT_TESTIMONIALS } from '../src/data/socialAndReviews.ts';
 import { STATIONERY_ITEMS } from '../src/data/stationery.ts';
 import { DEFAULT_STOREFRONT_PROMOS } from '../src/data/storefrontPromos.ts';
 import type {
+  AdminRole,
   BookCategory,
   BookItem,
   ClientPartner,
   ComboDealConfig,
   FlashSaleConfig,
   GradeBundleConfig,
+  HeaderLevelAccentTone,
+  HeaderNavConfig,
+  HeaderNavLinkConfig,
   MarqueeItem,
+  NewsletterSubscriber,
   PartnerCrestStyle,
   PromoPopupConfig,
   PromoTheme,
   SalesLedgerEntry,
+  SocialLinkItem,
+  SocialLinksConfig,
+  SocialPlatform,
+  StaffAccount,
+  StaffRole,
   StationeryGroup,
   StorefrontPromosConfig,
   StorePage,
   StudyLevel,
+  TestimonialItem,
+  TestimonialsConfig,
 } from '../src/types/books.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -48,6 +67,31 @@ interface StoredCredential {
   salt: string;
   passwordHash: string;
   createdAt: string;
+}
+
+interface StaffAccountStored {
+  id: string;
+  username: string; // normalized lowercase
+  fullName: string;
+  role: StaffRole;
+  active: boolean;
+  salt: string;
+  passwordHash: string;
+  tokenVersion: number;
+  createdAt: string;
+  updatedAt?: string;
+}
+
+function toPublicStaffAccount(record: StaffAccountStored): StaffAccount {
+  return {
+    id: record.id,
+    username: record.username,
+    fullName: record.fullName,
+    role: record.role,
+    active: record.active,
+    createdAt: record.createdAt,
+    ...(record.updatedAt ? { updatedAt: record.updatedAt } : {}),
+  };
 }
 
 export interface CatalogItemOverride {
@@ -142,6 +186,7 @@ const DEFAULT_FLASH_SALE: FlashSaleConfig = {
 
 interface AdminStoreData {
   credential?: StoredCredential;
+  staffAccounts?: StaffAccountStored[];
   ledger: SalesLedgerEntry[];
   catalogOverrides?: Record<string, CatalogItemOverride>;
   customCatalogItems?: BookItem[];
@@ -149,6 +194,10 @@ interface AdminStoreData {
   promoPopup?: PromoPopupConfig;
   flashSale?: FlashSaleConfig;
   storefrontPromos?: StorefrontPromosConfig;
+  headerNav?: HeaderNavConfig;
+  socialLinks?: SocialLinksConfig;
+  testimonials?: TestimonialsConfig;
+  newsletterSubscribers?: NewsletterSubscriber[];
   partners?: ClientPartner[];
 }
 
@@ -197,6 +246,9 @@ function sanitizePalette(raw: unknown, fallback: ClientPartner['palette']): Clie
 
 interface AuthenticatedRequest extends Request {
   adminUsername?: string;
+  adminRole?: AdminRole;
+  adminDisplayName?: string;
+  adminStaffId?: string;
 }
 
 function ensureStoreDir() {
@@ -231,6 +283,19 @@ function readStore(): AdminStoreData {
     const parsed = JSON.parse(raw) as Partial<AdminStoreData>;
     const normalized: AdminStoreData = {
       credential: parsed.credential,
+      staffAccounts: Array.isArray(parsed.staffAccounts)
+        ? parsed.staffAccounts.filter(
+            (s): s is StaffAccountStored =>
+              Boolean(s) &&
+              typeof s === 'object' &&
+              typeof s.id === 'string' &&
+              typeof s.username === 'string' &&
+              typeof s.fullName === 'string' &&
+              isValidStaffRole(s.role) &&
+              typeof s.salt === 'string' &&
+              typeof s.passwordHash === 'string'
+          )
+        : [],
       ledger: Array.isArray(parsed.ledger) ? parsed.ledger : [],
       catalogOverrides:
         parsed.catalogOverrides && typeof parsed.catalogOverrides === 'object'
@@ -260,6 +325,24 @@ function readStore(): AdminStoreData {
         parsed.storefrontPromos && typeof parsed.storefrontPromos === 'object'
           ? normalizeStorefrontPromos(parsed.storefrontPromos)
           : undefined,
+      headerNav:
+        parsed.headerNav && typeof parsed.headerNav === 'object'
+          ? normalizeHeaderNav(parsed.headerNav)
+          : undefined,
+      socialLinks:
+        parsed.socialLinks && typeof parsed.socialLinks === 'object'
+          ? normalizeSocialLinks(parsed.socialLinks)
+          : undefined,
+      testimonials:
+        parsed.testimonials && typeof parsed.testimonials === 'object'
+          ? normalizeTestimonials(parsed.testimonials)
+          : undefined,
+      newsletterSubscribers: Array.isArray(parsed.newsletterSubscribers)
+        ? parsed.newsletterSubscribers.filter(
+            (s): s is NewsletterSubscriber =>
+              Boolean(s) && typeof s === 'object' && typeof s.id === 'string' && typeof s.email === 'string'
+          )
+        : [],
       partners: Array.isArray(parsed.partners)
         ? parsed.partners.filter(
             (p): p is ClientPartner =>
@@ -393,6 +476,230 @@ export function readStorefrontPromosConfig(): StorefrontPromosConfig {
   return store.storefrontPromos ? store.storefrontPromos : DEFAULT_STOREFRONT_PROMOS;
 }
 
+const VALID_HEADER_TONES = new Set<HeaderLevelAccentTone>(['royal', 'gold', 'emerald', 'navy']);
+
+function sanitizeSlugId(raw: string, fallback: string): string {
+  const cleaned = raw
+    .toLowerCase()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 48);
+  return cleaned.length >= 2 ? cleaned : fallback;
+}
+
+function normalizeHeaderNav(raw: Partial<HeaderNavConfig>): HeaderNavConfig {
+  const defaultById = new Map(DEFAULT_HEADER_NAV.items.map((item) => [item.id, item]));
+  const seen = new Set<string>();
+  const normalized: HeaderNavLinkConfig[] = [];
+
+  if (Array.isArray(raw.items)) {
+    for (let idx = 0; idx < raw.items.length; idx += 1) {
+      const entry = raw.items[idx];
+      if (!entry || typeof entry !== 'object') continue;
+      const rawId = typeof entry.id === 'string' ? entry.id.trim() : '';
+      const isBuiltIn = BUILT_IN_HEADER_IDS.has(rawId);
+      const id = isBuiltIn
+        ? rawId
+        : sanitizeSlugId(rawId, `lvl_${Date.now()}_${idx}`);
+      if (seen.has(id)) continue;
+      seen.add(id);
+
+      const fallback = defaultById.get(id);
+      const label = sanitizeText(entry.label, 40) || fallback?.label || '';
+      if (label.length < 2) continue;
+      const shortLabel =
+        sanitizeText(entry.shortLabel, 24) || fallback?.shortLabel || label.slice(0, 18);
+      const enabled = id === 'home' ? true : typeof entry.enabled === 'boolean' ? entry.enabled : true;
+
+      if (isBuiltIn) {
+        normalized.push({
+          id,
+          label,
+          shortLabel,
+          enabled,
+          isCustom: false,
+        });
+      } else {
+        const toneRaw = sanitizeText(entry.accentTone, 20) as HeaderLevelAccentTone;
+        const accentTone: HeaderLevelAccentTone = VALID_HEADER_TONES.has(toneRaw)
+          ? toneRaw
+          : 'royal';
+        const categories: BookCategory[] = [];
+        if (Array.isArray(entry.categories)) {
+          for (const cat of entry.categories) {
+            if (typeof cat === 'string' && VALID_BOOK_CATEGORIES.has(cat as BookCategory)) {
+              const typed = cat as BookCategory;
+              if (!categories.includes(typed)) categories.push(typed);
+            }
+            if (categories.length >= 12) break;
+          }
+        }
+        const bookIds: string[] = [];
+        if (Array.isArray(entry.bookIds)) {
+          for (const bid of entry.bookIds) {
+            if (typeof bid === 'string') {
+              const cleanBid = sanitizeText(bid, 80);
+              if (cleanBid && !bookIds.includes(cleanBid)) bookIds.push(cleanBid);
+            }
+            if (bookIds.length >= 60) break;
+          }
+        }
+        const kicker = sanitizeText(entry.kicker, 140);
+        const description = sanitizeText(entry.description, 320);
+
+        normalized.push({
+          id: id.startsWith('lvl_') ? id : `lvl_${id}`,
+          label,
+          shortLabel,
+          enabled,
+          isCustom: true,
+          accentTone,
+          ...(kicker ? { kicker } : {}),
+          ...(description ? { description } : {}),
+          categories,
+          bookIds,
+        });
+      }
+      if (normalized.length >= 18) break;
+    }
+  }
+
+  // Always guarantee every built-in page tab exists in config so admin never loses a core page
+  for (const base of DEFAULT_HEADER_NAV.items) {
+    if (!normalized.some((item) => item.id === base.id)) {
+      normalized.push({ ...base });
+    }
+  }
+
+  return {
+    items: normalized,
+    updatedAtMs: typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : 0,
+  };
+}
+
+export function readHeaderNavConfig(): HeaderNavConfig {
+  const store = readStore();
+  if (store.headerNav && Array.isArray(store.headerNav.items) && store.headerNav.items.length > 0) {
+    return store.headerNav;
+  }
+  return DEFAULT_HEADER_NAV;
+}
+
+const VALID_SOCIAL_PLATFORMS = new Set<SocialPlatform>([
+  'facebook',
+  'instagram',
+  'tiktok',
+  'youtube',
+  'whatsapp',
+]);
+
+function validateSocialUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return '';
+  const trimmed = raw.trim().slice(0, 500);
+  if (!trimmed) return '';
+  // If user pasted a share snippet like "Check out https://www.facebook.com/...", extract the URL
+  const embeddedMatch = trimmed.match(/https?:\/\/[^\s"'<>]+/i);
+  const candidate = embeddedMatch ? embeddedMatch[0] : trimmed;
+  try {
+    const withProto = /^https?:\/\//i.test(candidate) ? candidate : `https://${candidate}`;
+    const parsed = new URL(withProto);
+    if (
+      (parsed.protocol === 'https:' || parsed.protocol === 'http:') &&
+      parsed.hostname.includes('.')
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function normalizeSocialLinks(
+  raw: Partial<SocialLinksConfig>
+): SocialLinksConfig {
+  const byPlatform = new Map<SocialPlatform, SocialLinkItem>();
+  for (const def of DEFAULT_SOCIAL_LINKS.items) {
+    byPlatform.set(def.platform, { ...def });
+  }
+  if (Array.isArray(raw.items)) {
+    for (const entry of raw.items) {
+      if (!entry || typeof entry !== 'object') continue;
+      const platform = sanitizeText(entry.platform, 20) as SocialPlatform;
+      if (!VALID_SOCIAL_PLATFORMS.has(platform)) continue;
+      const fallback = byPlatform.get(platform)!;
+      const url = validateSocialUrl(entry.url);
+      const handle = sanitizeText(entry.handle, 80) || fallback.handle;
+      const label = sanitizeText(entry.label, 30) || fallback.label;
+      // Show automatically when a valid URL is provided unless explicitly disabled later
+      const enabled = Boolean(url) && (entry.enabled === undefined ? true : Boolean(entry.enabled));
+      byPlatform.set(platform, {
+        id: fallback.id,
+        platform,
+        label,
+        handle,
+        url,
+        enabled,
+      });
+    }
+  }
+  return {
+    items: DEFAULT_SOCIAL_LINKS.items.map((def) => byPlatform.get(def.platform) ?? { ...def }),
+    updatedAtMs: typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : 0,
+  };
+}
+
+export function readSocialLinksConfig(): SocialLinksConfig {
+  const store = readStore();
+  if (store.socialLinks && Array.isArray(store.socialLinks.items)) {
+    return store.socialLinks;
+  }
+  return DEFAULT_SOCIAL_LINKS;
+}
+
+function normalizeTestimonials(raw: Partial<TestimonialsConfig>): TestimonialsConfig {
+  const items: TestimonialItem[] = Array.isArray(raw.items)
+    ? raw.items
+        .filter((entry): entry is TestimonialItem => Boolean(entry) && typeof entry === 'object')
+        .map((entry, idx) => {
+          const name = sanitizeText(entry.name, 80);
+          const quote = sanitizeText(entry.quote, 420);
+          const role = sanitizeText(entry.role, 80) || 'Verified Customer';
+          const location = sanitizeText(entry.location, 80) || 'Pakistan';
+          const verifiedTag = sanitizeText(entry.verifiedTag, 40);
+          const rawRating = Number(entry.rating);
+          const rating = Number.isFinite(rawRating) ? Math.min(5, Math.max(1, Math.round(rawRating))) : 5;
+          return {
+            id: sanitizeText(entry.id, 60) || `rev_${Date.now()}_${idx}`,
+            name,
+            role,
+            location,
+            rating,
+            quote,
+            ...(verifiedTag ? { verifiedTag } : {}),
+          };
+        })
+        .filter((item) => item.name.length >= 2 && item.quote.length >= 10)
+        .slice(0, 12)
+    : DEFAULT_TESTIMONIALS.items;
+
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : true,
+    headline: sanitizeText(raw.headline, 120) || DEFAULT_TESTIMONIALS.headline,
+    subtitle: sanitizeText(raw.subtitle, 240) || DEFAULT_TESTIMONIALS.subtitle,
+    items,
+    updatedAtMs: typeof raw.updatedAtMs === 'number' ? raw.updatedAtMs : 0,
+  };
+}
+
+export function readTestimonialsConfig(): TestimonialsConfig {
+  const store = readStore();
+  if (store.testimonials && Array.isArray(store.testimonials.items)) {
+    return store.testimonials;
+  }
+  return DEFAULT_TESTIMONIALS;
+}
+
 export function readCatalogOverrides(): Record<string, CatalogItemOverride> {
   return readStore().catalogOverrides ?? {};
 }
@@ -442,13 +749,31 @@ function safeCompareHex(aHex: string, bHex: string): boolean {
   return crypto.timingSafeEqual(bufA, bufB);
 }
 
-function signAdminToken(username: string): string {
+interface TokenPayload {
+  sub: string;
+  role: AdminRole;
+  staffId: string;
+  displayName: string;
+  tokenVersion: number;
+  exp: number;
+}
+
+function signAdminToken(params: {
+  username: string;
+  role: AdminRole;
+  staffId: string;
+  displayName: string;
+  tokenVersion?: number;
+}): string {
   const payload = Buffer.from(
     JSON.stringify({
-      sub: username,
-      role: 'admin',
+      sub: params.username,
+      role: params.role,
+      staffId: params.staffId,
+      displayName: params.displayName,
+      tokenVersion: params.tokenVersion ?? 1,
       exp: Date.now() + SESSION_TTL_MS,
-    }),
+    } satisfies TokenPayload),
     'utf8'
   ).toString('base64url');
 
@@ -460,7 +785,7 @@ function signAdminToken(username: string): string {
   return `${payload}.${sig}`;
 }
 
-function verifyAdminToken(token: string): string | null {
+function verifyAdminToken(token: string): TokenPayload | null {
   const parts = token.split('.');
   if (parts.length !== 2) return null;
   const [payloadB64, sigB64] = parts;
@@ -479,12 +804,34 @@ function verifyAdminToken(token: string): string | null {
   try {
     const decoded = JSON.parse(
       Buffer.from(payloadB64, 'base64url').toString('utf8')
-    ) as { sub?: string; role?: string; exp?: number };
-    if (decoded.role !== 'admin' || !decoded.sub || typeof decoded.exp !== 'number') {
+    ) as Omit<Partial<TokenPayload>, 'role'> & { role?: string };
+
+    // Backward-compatible: treat legacy 'admin' token role as 'owner'
+    const normalizedRole: AdminRole | null =
+      decoded.role === 'admin'
+        ? 'owner'
+        : isValidAdminRole(decoded.role)
+          ? decoded.role
+          : null;
+
+    if (!normalizedRole || !decoded.sub || typeof decoded.exp !== 'number') {
       return null;
     }
     if (decoded.exp <= Date.now()) return null;
-    return decoded.sub;
+
+    return {
+      sub: decoded.sub,
+      role: normalizedRole,
+      staffId: typeof decoded.staffId === 'string' && decoded.staffId ? decoded.staffId : 'owner',
+      displayName:
+        typeof decoded.displayName === 'string' && decoded.displayName
+          ? decoded.displayName
+          : normalizedRole === 'owner'
+            ? 'Owner'
+            : decoded.sub,
+      tokenVersion: typeof decoded.tokenVersion === 'number' ? decoded.tokenVersion : 1,
+      exp: decoded.exp,
+    };
   } catch {
     return null;
   }
@@ -493,17 +840,66 @@ function verifyAdminToken(token: string): string | null {
 function requireAdminAuth(req: AuthenticatedRequest, res: Response, next: NextFunction) {
   const authHeader = req.headers.authorization || '';
   if (!authHeader.startsWith('Bearer ')) {
-    res.status(401).json({ error: 'Admin sign-in required.' });
+    res.status(401).json({ error: 'Sign-in required.' });
     return;
   }
   const token = authHeader.slice(7).trim();
-  const username = verifyAdminToken(token);
-  if (!username) {
-    res.status(401).json({ error: 'Admin session expired or invalid. Please sign in again.' });
+  const payload = verifyAdminToken(token);
+  if (!payload) {
+    res.status(401).json({ error: 'Session expired or invalid. Please sign in again.' });
     return;
   }
-  req.adminUsername = username;
+
+  // Enforce instant revocation for staff accounts when paused, deleted, or modified
+  if (payload.staffId !== 'owner') {
+    const store = readStore();
+    const staff = (store.staffAccounts ?? []).find((s) => s.id === payload.staffId);
+    if (!staff) {
+      res.status(401).json({ error: 'This staff account has been removed by the owner.' });
+      return;
+    }
+    if (!staff.active) {
+      res.status(403).json({ error: 'This staff account has been paused by the owner.' });
+      return;
+    }
+    if ((staff.tokenVersion || 1) !== payload.tokenVersion || staff.role !== payload.role) {
+      res.status(401).json({ error: 'Your access permissions changed. Please sign in again.' });
+      return;
+    }
+    req.adminUsername = staff.username;
+    req.adminRole = staff.role;
+    req.adminDisplayName = staff.fullName;
+    req.adminStaffId = staff.id;
+    next();
+    return;
+  }
+
+  req.adminUsername = payload.sub;
+  req.adminRole = 'owner';
+  req.adminDisplayName = payload.displayName || 'Owner';
+  req.adminStaffId = 'owner';
   next();
+}
+
+function requireRole(...allowedRoles: AdminRole[]) {
+  const allowed = new Set<AdminRole>(allowedRoles);
+  return (req: AuthenticatedRequest, res: Response, next: NextFunction) => {
+    const role = req.adminRole;
+    if (!role || !allowed.has(role)) {
+      const roleLabel = role ? ADMIN_ROLE_DEFINITIONS[role]?.shortLabel ?? role : 'Unknown';
+      res.status(403).json({
+        error: `Access restricted: your ${roleLabel} account does not have permission for this action.`,
+      });
+      return;
+    }
+    next();
+  };
+}
+
+function getConfiguredOwnerUsername(store: AdminStoreData): string {
+  const envUsername = process.env.ADMIN_USERNAME?.trim();
+  if (envUsername) return envUsername;
+  return store.credential?.username || DEFAULT_ADMIN_USERNAME;
 }
 
 function sanitizeText(val: unknown, maxLen: number): string {
@@ -695,12 +1091,14 @@ export function createAdminRouter() {
     const envPassword = process.env.ADMIN_PASSWORD?.trim();
     const envUsername = process.env.ADMIN_USERNAME?.trim() || DEFAULT_ADMIN_USERNAME;
     const store = readStore();
+    const activeStaffCount = (store.staffAccounts ?? []).filter((s) => s.active).length;
 
     if (envPassword) {
       res.json({
         configured: true,
         envManaged: true,
         defaultUsername: envUsername,
+        hasStaff: activeStaffCount > 0,
       });
       return;
     }
@@ -709,6 +1107,16 @@ export function createAdminRouter() {
       configured: Boolean(store.credential),
       envManaged: false,
       defaultUsername: store.credential?.username || DEFAULT_ADMIN_USERNAME,
+      hasStaff: activeStaffCount > 0,
+    });
+  });
+
+  router.get('/auth/me', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+    res.json({
+      username: req.adminUsername,
+      role: req.adminRole ?? 'owner',
+      displayName: req.adminDisplayName ?? 'Owner',
+      staffId: req.adminStaffId ?? 'owner',
     });
   });
 
@@ -724,7 +1132,7 @@ export function createAdminRouter() {
     const store = readStore();
     if (store.credential) {
       res.status(409).json({
-        error: 'Admin password has already been claimed. Please sign in with your password.',
+        error: 'Owner password has already been claimed. Please sign in with your password.',
       });
       return;
     }
@@ -753,8 +1161,13 @@ export function createAdminRouter() {
     };
     writeStore(store);
 
-    const token = signAdminToken(username);
-    res.status(201).json({ token, username });
+    const token = signAdminToken({
+      username,
+      role: 'owner',
+      staffId: 'owner',
+      displayName: 'Owner',
+    });
+    res.status(201).json({ token, username, role: 'owner', displayName: 'Owner' });
   });
 
   router.post('/auth/login', (req: Request, res: Response) => {
@@ -763,57 +1176,304 @@ export function createAdminRouter() {
     const passwordInput = typeof body?.password === 'string' ? body.password : '';
 
     if (!usernameInput || !passwordInput) {
-      res.status(400).json({ error: 'Please enter both admin username/email and password.' });
+      res.status(400).json({ error: 'Please enter both username/email and password.' });
       return;
     }
 
+    const normalizedInput = usernameInput.toLowerCase();
     const envPassword = process.env.ADMIN_PASSWORD?.trim();
     const envUsername = process.env.ADMIN_USERNAME?.trim();
+    const store = readStore();
 
+    // 1. Check Owner credentials first
     if (envPassword) {
-      const validUser = envUsername
-        ? safeCompareStrings(usernameInput.toLowerCase(), envUsername.toLowerCase())
-        : safeCompareStrings(usernameInput.toLowerCase(), DEFAULT_ADMIN_USERNAME.toLowerCase()) ||
-          safeCompareStrings(usernameInput.toLowerCase(), 'admin');
+      const validOwnerUser = envUsername
+        ? safeCompareStrings(normalizedInput, envUsername.toLowerCase())
+        : safeCompareStrings(normalizedInput, DEFAULT_ADMIN_USERNAME.toLowerCase()) ||
+          safeCompareStrings(normalizedInput, 'admin');
 
-      const validPass = safeCompareStrings(passwordInput, envPassword);
-      if (!validUser || !validPass) {
-        res.status(401).json({ error: 'Invalid admin username or password.' });
+      if (validOwnerUser) {
+        const validPass = safeCompareStrings(passwordInput, envPassword);
+        if (!validPass) {
+          res.status(401).json({ error: 'Invalid username or password.' });
+          return;
+        }
+        const resolvedUser = envUsername || usernameInput;
+        res.json({
+          token: signAdminToken({
+            username: resolvedUser,
+            role: 'owner',
+            staffId: 'owner',
+            displayName: 'Owner',
+          }),
+          username: resolvedUser,
+          role: 'owner',
+          displayName: 'Owner',
+        });
         return;
       }
-
-      const resolvedUser = envUsername || usernameInput;
-      res.json({ token: signAdminToken(resolvedUser), username: resolvedUser });
-      return;
+    } else if (store.credential) {
+      const ownerUserMatch = safeCompareStrings(
+        normalizedInput,
+        store.credential.username.toLowerCase()
+      );
+      if (ownerUserMatch) {
+        const attemptHash = hashPassword(passwordInput, store.credential.salt);
+        const passMatch = safeCompareHex(attemptHash, store.credential.passwordHash);
+        if (!passMatch) {
+          res.status(401).json({ error: 'Invalid username or password.' });
+          return;
+        }
+        res.json({
+          token: signAdminToken({
+            username: store.credential.username,
+            role: 'owner',
+            staffId: 'owner',
+            displayName: 'Owner',
+          }),
+          username: store.credential.username,
+          role: 'owner',
+          displayName: 'Owner',
+        });
+        return;
+      }
     }
 
-    const store = readStore();
-    if (!store.credential) {
-      res.status(404).json({
-        error: 'No admin password has been set yet. Please complete first-time admin setup.',
+    // 2. Check Department Staff accounts (Finance, Procurement, Sales)
+    const staff = (store.staffAccounts ?? []).find((s) =>
+      safeCompareStrings(normalizedInput, s.username.toLowerCase())
+    );
+    if (staff) {
+      const attemptHash = hashPassword(passwordInput, staff.salt);
+      const passMatch = safeCompareHex(attemptHash, staff.passwordHash);
+      if (!passMatch) {
+        res.status(401).json({ error: 'Invalid username or password.' });
+        return;
+      }
+      if (!staff.active) {
+        res.status(403).json({
+          error: 'This staff account is currently paused. Please contact the Owner.',
+        });
+        return;
+      }
+      res.json({
+        token: signAdminToken({
+          username: staff.username,
+          role: staff.role,
+          staffId: staff.id,
+          displayName: staff.fullName,
+          tokenVersion: staff.tokenVersion || 1,
+        }),
+        username: staff.username,
+        role: staff.role,
+        displayName: staff.fullName,
       });
       return;
     }
 
-    const userMatch = safeCompareStrings(
-      usernameInput.toLowerCase(),
-      store.credential.username.toLowerCase()
-    );
-    const attemptHash = hashPassword(passwordInput, store.credential.salt);
-    const passMatch = safeCompareHex(attemptHash, store.credential.passwordHash);
-
-    if (!userMatch || !passMatch) {
-      res.status(401).json({ error: 'Invalid admin username or password.' });
+    if (!envPassword && !store.credential) {
+      res.status(404).json({
+        error: 'No owner password has been set yet. Please complete first-time setup.',
+      });
       return;
     }
 
-    res.json({
-      token: signAdminToken(store.credential.username),
-      username: store.credential.username,
-    });
+    res.status(401).json({ error: 'Invalid username or password.' });
   });
 
-  router.get('/ledger', requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
+  // ── Team & Department Access Management (Owner Only) ──
+  router.get(
+    '/staff',
+    requireAdminAuth,
+    requireRole('owner'),
+    (_req: AuthenticatedRequest, res: Response) => {
+      const store = readStore();
+      const accounts = (store.staffAccounts ?? []).map(toPublicStaffAccount);
+      res.json({ staff: accounts });
+    }
+  );
+
+  router.post(
+    '/staff',
+    requireAdminAuth,
+    requireRole('owner'),
+    (req: AuthenticatedRequest, res: Response) => {
+      const body = req.body as Record<string, unknown>;
+      const fullName = sanitizeText(body?.fullName, 100);
+      const rawUsername = sanitizeText(body?.username, 120).toLowerCase();
+      const roleRaw = sanitizeText(body?.role, 30);
+      const password = typeof body?.password === 'string' ? body.password : '';
+
+      if (fullName.length < 2) {
+        res.status(400).json({ error: 'Please enter the staff member full name (min 2 chars).' });
+        return;
+      }
+      if (rawUsername.length < 3 || !/^[a-z0-9._@+-]+$/.test(rawUsername)) {
+        res.status(400).json({
+          error: 'Enter a valid username or email (letters, numbers, dot, underscore, @).',
+        });
+        return;
+      }
+      if (!isValidStaffRole(roleRaw)) {
+        res.status(400).json({
+          error: 'Please choose a valid department: Finance, Procurement, or Sales.',
+        });
+        return;
+      }
+      if (password.length < 6 || password.length > 128) {
+        res.status(400).json({ error: 'Password must be between 6 and 128 characters.' });
+        return;
+      }
+
+      const store = readStore();
+      const ownerUsername = getConfiguredOwnerUsername(store).toLowerCase();
+      if (rawUsername === ownerUsername || rawUsername === 'admin') {
+        res.status(409).json({ error: 'That username is reserved for the Owner account.' });
+        return;
+      }
+
+      const current = store.staffAccounts ?? [];
+      if (current.some((s) => s.username.toLowerCase() === rawUsername)) {
+        res.status(409).json({ error: 'A team member with this username or email already exists.' });
+        return;
+      }
+      if (current.length >= 50) {
+        res.status(400).json({ error: 'Maximum of 50 staff accounts reached.' });
+        return;
+      }
+
+      const salt = crypto.randomBytes(16).toString('hex');
+      const passwordHash = hashPassword(password, salt);
+      const nowIso = new Date().toISOString();
+
+      const created: StaffAccountStored = {
+        id: `stf_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+        username: rawUsername,
+        fullName,
+        role: roleRaw,
+        active: true,
+        salt,
+        passwordHash,
+        tokenVersion: 1,
+        createdAt: nowIso,
+      };
+
+      store.staffAccounts = [created, ...current];
+      writeStore(store);
+
+      res.status(201).json({
+        member: toPublicStaffAccount(created),
+        staff: store.staffAccounts.map(toPublicStaffAccount),
+      });
+    }
+  );
+
+  router.put(
+    '/staff/:id',
+    requireAdminAuth,
+    requireRole('owner'),
+    (req: AuthenticatedRequest, res: Response) => {
+      const id = sanitizeText(req.params?.id, 80);
+      const body = req.body as Record<string, unknown>;
+      const store = readStore();
+      const current = store.staffAccounts ?? [];
+      const idx = current.findIndex((s) => s.id === id);
+      if (idx < 0) {
+        res.status(404).json({ error: 'Staff member not found.' });
+        return;
+      }
+
+      const existing = current[idx];
+      let nextFullName = existing.fullName;
+      let nextRole = existing.role;
+      let nextActive = existing.active;
+      let nextSalt = existing.salt;
+      let nextHash = existing.passwordHash;
+      let shouldBumpToken = false;
+
+      if (typeof body?.fullName === 'string') {
+        const cleaned = sanitizeText(body.fullName, 100);
+        if (cleaned.length < 2) {
+          res.status(400).json({ error: 'Full name must be at least 2 characters.' });
+          return;
+        }
+        nextFullName = cleaned;
+      }
+
+      if (body?.role !== undefined) {
+        const roleRaw = sanitizeText(body.role, 30);
+        if (!isValidStaffRole(roleRaw)) {
+          res.status(400).json({ error: 'Department must be Finance, Procurement, or Sales.' });
+          return;
+        }
+        if (roleRaw !== existing.role) {
+          nextRole = roleRaw;
+          shouldBumpToken = true;
+        }
+      }
+
+      if (typeof body?.active === 'boolean' && body.active !== existing.active) {
+        nextActive = body.active;
+        shouldBumpToken = true;
+      }
+
+      if (typeof body?.newPassword === 'string' && body.newPassword.length > 0) {
+        if (body.newPassword.length < 6 || body.newPassword.length > 128) {
+          res.status(400).json({ error: 'New password must be between 6 and 128 characters.' });
+          return;
+        }
+        nextSalt = crypto.randomBytes(16).toString('hex');
+        nextHash = hashPassword(body.newPassword, nextSalt);
+        shouldBumpToken = true;
+      }
+
+      const updated: StaffAccountStored = {
+        ...existing,
+        fullName: nextFullName,
+        role: nextRole,
+        active: nextActive,
+        salt: nextSalt,
+        passwordHash: nextHash,
+        tokenVersion: shouldBumpToken ? (existing.tokenVersion || 1) + 1 : existing.tokenVersion || 1,
+        updatedAt: new Date().toISOString(),
+      };
+
+      const nextList = [...current];
+      nextList[idx] = updated;
+      store.staffAccounts = nextList;
+      writeStore(store);
+
+      res.json({
+        member: toPublicStaffAccount(updated),
+        staff: nextList.map(toPublicStaffAccount),
+      });
+    }
+  );
+
+  router.delete(
+    '/staff/:id',
+    requireAdminAuth,
+    requireRole('owner'),
+    (req: AuthenticatedRequest, res: Response) => {
+      const id = sanitizeText(req.params?.id, 80);
+      const store = readStore();
+      const current = store.staffAccounts ?? [];
+      const nextList = current.filter((s) => s.id !== id);
+      if (nextList.length === current.length) {
+        res.status(404).json({ error: 'Staff member not found.' });
+        return;
+      }
+      store.staffAccounts = nextList;
+      writeStore(store);
+      res.json({ removedId: id, staff: nextList.map(toPublicStaffAccount) });
+    }
+  );
+
+  router.get(
+    '/ledger',
+    requireAdminAuth,
+    requireRole('owner', 'finance'),
+    (_req: AuthenticatedRequest, res: Response) => {
     const store = readStore();
     const sorted = [...store.ledger].sort((a, b) => {
       const dCmp = b.date.localeCompare(a.date);
@@ -822,7 +1482,11 @@ export function createAdminRouter() {
     res.json({ entries: sorted });
   });
 
-  router.post('/ledger', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.post(
+    '/ledger',
+    requireAdminAuth,
+    requireRole('owner', 'finance'),
+    (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const date = sanitizeText(body?.date, 20);
     const type = body?.type === 'return' ? 'return' : body?.type === 'sale' ? 'sale' : null;
@@ -895,6 +1559,7 @@ export function createAdminRouter() {
   router.post(
     '/ledger/seed-baseline',
     requireAdminAuth,
+    requireRole('owner'),
     (_req: AuthenticatedRequest, res: Response) => {
       const store = readStore();
       if (store.ledger.length > 0) {
@@ -909,7 +1574,39 @@ export function createAdminRouter() {
     }
   );
 
-  router.delete('/ledger/:id', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.delete(
+    '/ledger/seed/clear',
+    requireAdminAuth,
+    requireRole('owner'),
+    (_req: AuthenticatedRequest, res: Response) => {
+      const store = readStore();
+      const beforeCount = store.ledger.length;
+      const nextLedger = store.ledger.filter((item) => !item.id.startsWith('led_seed_'));
+      const removedCount = beforeCount - nextLedger.length;
+      store.ledger = nextLedger;
+      writeStore(store);
+      res.json({ removedCount, entries: nextLedger });
+    }
+  );
+
+  router.delete(
+    '/ledger/all/clear',
+    requireAdminAuth,
+    requireRole('owner'),
+    (_req: AuthenticatedRequest, res: Response) => {
+      const store = readStore();
+      const removedCount = store.ledger.length;
+      store.ledger = [];
+      writeStore(store);
+      res.json({ removedCount, entries: [] });
+    }
+  );
+
+  router.delete(
+    '/ledger/:id',
+    requireAdminAuth,
+    requireRole('owner', 'finance'),
+    (req: AuthenticatedRequest, res: Response) => {
     const id = sanitizeText(req.params?.id, 100);
     if (!/^[a-zA-Z0-9_-]{3,100}$/.test(id)) {
       res.status(400).json({ error: 'Invalid transaction ID.' });
@@ -931,10 +1628,25 @@ export function createAdminRouter() {
     '/catalog/upload-image',
     express.json({ limit: '2mb' }),
     requireAdminAuth,
+    requireRole('owner', 'procurement', 'sales'),
     (req: AuthenticatedRequest, res: Response) => {
       const body = req.body as { itemId?: unknown; dataUrl?: unknown };
       const itemId = sanitizeText(body?.itemId, 80);
       const dataUrl = typeof body?.dataUrl === 'string' ? body.dataUrl.trim() : '';
+
+      const isPromoOrPartnerTarget = itemId === 'promo-popup' || itemId === 'partner-logo';
+      if (req.adminRole === 'sales' && !isPromoOrPartnerTarget) {
+        res.status(403).json({
+          error: 'Sales accounts can only upload promo banner or partner logo images.',
+        });
+        return;
+      }
+      if (req.adminRole === 'procurement' && isPromoOrPartnerTarget) {
+        res.status(403).json({
+          error: 'Procurement accounts can only upload book or stationery cover images.',
+        });
+        return;
+      }
 
       const storeForUpload = readStore();
       const isCustomItem = (storeForUpload.customCatalogItems ?? []).some((c) => c.id === itemId);
@@ -999,7 +1711,11 @@ export function createAdminRouter() {
     }
   );
 
-  router.post('/catalog', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.post(
+    '/catalog',
+    requireAdminAuth,
+    requireRole('owner', 'procurement'),
+    (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const title = sanitizeText(body?.title, 220);
     const author = sanitizeText(body?.author, 180);
@@ -1119,7 +1835,202 @@ export function createAdminRouter() {
     });
   });
 
-  router.put('/catalog/:id', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.post(
+    '/catalog/bulk-import',
+    express.json({ limit: '2mb' }),
+    requireAdminAuth,
+    requireRole('owner', 'procurement'),
+    (req: AuthenticatedRequest, res: Response) => {
+      const body = req.body as { items?: unknown; skipDuplicates?: unknown };
+      if (!Array.isArray(body?.items) || body.items.length === 0) {
+        res.status(400).json({ error: 'Please include at least one book row to import.' });
+        return;
+      }
+      if (body.items.length > 250) {
+        res.status(400).json({ error: 'Please import up to 250 books at a time.' });
+        return;
+      }
+
+      const skipDuplicates = body?.skipDuplicates !== false;
+      const store = readStore();
+      const existingCustom = [...(store.customCatalogItems ?? [])];
+      const existingKeys = new Set<string>();
+      for (const item of [...CATALOG_BOOKS, ...STATIONERY_ITEMS, ...existingCustom]) {
+        existingKeys.add(item.title.trim().toLowerCase());
+        const cleanIsbn = item.isbn.replace(/[^0-9xX]/g, '').toLowerCase();
+        if (cleanIsbn.length >= 10) {
+          existingKeys.add(`isbn:${cleanIsbn}`);
+        }
+      }
+
+      const addedItems: BookItem[] = [];
+      const skippedRows: { row: number; title: string; reason: string }[] = [];
+      const baseTs = Date.now();
+
+      body.items.forEach((rawEntry, idx) => {
+        if (!rawEntry || typeof rawEntry !== 'object' || Array.isArray(rawEntry)) {
+          skippedRows.push({ row: idx + 1, title: '', reason: 'Invalid row format.' });
+          return;
+        }
+        const entry = rawEntry as Record<string, unknown>;
+        const title = sanitizeText(entry.title, 220);
+        const author = sanitizeText(entry.author, 180) || 'Naimal Verified Supply';
+        const priceNum = Number(entry.pricePkr);
+
+        if (title.length < 2) {
+          skippedRows.push({ row: idx + 1, title: title || '(blank)', reason: 'Title is required.' });
+          return;
+        }
+        if (!Number.isFinite(priceNum) || priceNum < 1 || priceNum > 500_000) {
+          skippedRows.push({ row: idx + 1, title, reason: 'Invalid price (Rs. 1–500,000).' });
+          return;
+        }
+
+        const isbnRaw = sanitizeText(entry.isbn, 60);
+        const cleanIsbn = isbnRaw.replace(/[^0-9xX]/g, '').toLowerCase();
+        const titleKey = title.toLowerCase();
+        if (
+          skipDuplicates &&
+          (existingKeys.has(titleKey) || (cleanIsbn.length >= 10 && existingKeys.has(`isbn:${cleanIsbn}`)))
+        ) {
+          skippedRows.push({ row: idx + 1, title, reason: 'Already exists in catalog.' });
+          return;
+        }
+
+        const categoryRaw = sanitizeText(entry.category, 100) as BookCategory;
+        const studyLevelRaw = sanitizeText(entry.studyLevel, 30) as StudyLevel;
+        const studyLevel: StudyLevel = VALID_STUDY_LEVELS.has(studyLevelRaw)
+          ? studyLevelRaw
+          : categoryRaw === 'Office & Corporate Stationery'
+            ? 'stationery'
+            : categoryRaw === 'Medical & Nursing Books'
+              ? 'medical'
+              : categoryRaw === 'Novels & Literary Fiction'
+                ? 'novels'
+                : categoryRaw === 'O Level and A Level Books' || categoryRaw === 'Cambridge Curriculum Books'
+                  ? 'olevel'
+                  : 'university';
+
+        const category: BookCategory =
+          studyLevel === 'stationery'
+            ? 'Office & Corporate Stationery'
+            : VALID_BOOK_CATEGORIES.has(categoryRaw)
+              ? categoryRaw
+              : studyLevel === 'medical'
+                ? 'Medical & Nursing Books'
+                : studyLevel === 'novels'
+                  ? 'Novels & Literary Fiction'
+                  : studyLevel === 'olevel' || studyLevel === 'alevel'
+                    ? 'O Level and A Level Books'
+                    : studyLevel === 'children'
+                      ? 'School and College Textbooks'
+                      : 'University and Academic Books';
+
+        const publisher = sanitizeText(entry.publisher, 140) || 'Naimal Verified Supply';
+        const edition = sanitizeText(entry.edition, 100) || '2026 Edition';
+        const isbn = isbnRaw || `NB-${String(baseTs).slice(-5)}-${idx + 1}`;
+        const synopsis =
+          sanitizeText(entry.synopsis, 1500) ||
+          `${title} by ${author} — available from Naimal Book Shop with nationwide delivery inside Pakistan and bulk institutional pricing.`;
+        const availability =
+          entry.availability === 'Bulk Available' || entry.availability === 'On Order'
+            ? entry.availability
+            : 'In Stock';
+
+        let originalPricePkr: number | undefined;
+        if (entry.originalPricePkr !== undefined && entry.originalPricePkr !== null && entry.originalPricePkr !== '') {
+          const origNum = Number(entry.originalPricePkr);
+          if (Number.isFinite(origNum) && origNum > priceNum && origNum <= 500_000) {
+            originalPricePkr = Math.round(origNum);
+          }
+        }
+
+        let coverImage: string | undefined;
+        if (typeof entry.coverImage === 'string' && entry.coverImage.trim()) {
+          const trimmedCover = entry.coverImage.trim().slice(0, 400);
+          const isAllowedLocal =
+            trimmedCover.startsWith('/assets/') || trimmedCover.startsWith('/api/catalog/uploads/');
+          let isAllowedHttps = false;
+          if (trimmedCover.startsWith('https://')) {
+            try {
+              const parsed = new URL(trimmedCover);
+              isAllowedHttps = parsed.protocol === 'https:';
+            } catch {
+              isAllowedHttps = false;
+            }
+          }
+          if (isAllowedLocal || isAllowedHttps) {
+            coverImage = trimmedCover;
+          }
+        }
+
+        const prefix = studyLevel === 'stationery' ? 'stn' : 'bk';
+        const newItem: BookItem = {
+          id: `${prefix}_imp_${baseTs}_${idx}_${crypto.randomBytes(2).toString('hex')}`,
+          title,
+          author,
+          category,
+          studyLevel,
+          ...(studyLevel === 'stationery'
+            ? {
+                stationeryGroup: VALID_STATIONERY_GROUPS.has(
+                  sanitizeText(entry.stationeryGroup, 60) as StationeryGroup
+                )
+                  ? (sanitizeText(entry.stationeryGroup, 60) as StationeryGroup)
+                  : 'Writing & Desk',
+              }
+            : {}),
+          publisher,
+          isbn,
+          edition,
+          pages: studyLevel === 'stationery' ? 1 : 300,
+          binding: studyLevel === 'stationery' ? 'Hardcover' : 'Paperback',
+          pricePkr: Math.round(priceNum),
+          ...(originalPricePkr ? { originalPricePkr } : {}),
+          rating: 4.9,
+          reviewCount: 1,
+          availability,
+          featured: true,
+          isNewArrival: true,
+          ...(coverImage ? { coverImage } : {}),
+          synopsis,
+          coverPalette: COVER_PALETTE_PRESETS[studyLevel] ?? COVER_PALETTE_PRESETS.university,
+        };
+
+        addedItems.push(newItem);
+        existingKeys.add(titleKey);
+        if (cleanIsbn.length >= 10) {
+          existingKeys.add(`isbn:${cleanIsbn}`);
+        }
+      });
+
+      if (addedItems.length === 0) {
+        res.status(400).json({
+          error: 'No new valid books could be imported.',
+          skippedRows,
+        });
+        return;
+      }
+
+      const customItems = [...addedItems, ...existingCustom];
+      store.customCatalogItems = customItems;
+      writeStore(store);
+
+      res.status(201).json({
+        importedCount: addedItems.length,
+        skippedRows,
+        overrides: store.catalogOverrides ?? {},
+        customItems,
+        removedIds: store.removedCatalogIds ?? [],
+      });
+    }
+  );
+
+  router.put(
+    '/catalog/:id',
+    requireAdminAuth,
+    requireRole('owner', 'procurement'),
+    (req: AuthenticatedRequest, res: Response) => {
     const id = sanitizeText(req.params?.id, 80);
     const store = readStore();
     const customItems = store.customCatalogItems ?? [];
@@ -1241,7 +2152,11 @@ export function createAdminRouter() {
     });
   });
 
-  router.delete('/catalog/item/:id', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.delete(
+    '/catalog/item/:id',
+    requireAdminAuth,
+    requireRole('owner', 'procurement'),
+    (req: AuthenticatedRequest, res: Response) => {
     const id = sanitizeText(req.params?.id, 80);
     const store = readStore();
     const customItems = store.customCatalogItems ?? [];
@@ -1275,6 +2190,7 @@ export function createAdminRouter() {
   router.post(
     '/catalog/item/:id/restore',
     requireAdminAuth,
+    requireRole('owner', 'procurement'),
     (req: AuthenticatedRequest, res: Response) => {
       const id = sanitizeText(req.params?.id, 80);
       if (!VALID_CATALOG_IDS.has(id)) {
@@ -1294,7 +2210,11 @@ export function createAdminRouter() {
     }
   );
 
-  router.delete('/catalog/:id', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.delete(
+    '/catalog/:id',
+    requireAdminAuth,
+    requireRole('owner', 'procurement'),
+    (req: AuthenticatedRequest, res: Response) => {
     const id = sanitizeText(req.params?.id, 80);
     if (!VALID_CATALOG_IDS.has(id)) {
       res.status(404).json({ error: 'Built-in catalog item not found.' });
@@ -1313,11 +2233,19 @@ export function createAdminRouter() {
     });
   });
 
-  router.get('/promo-popup', requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
+  router.get(
+    '/promo-popup',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (_req: AuthenticatedRequest, res: Response) => {
     res.json({ promoPopup: readPromoPopupConfig() });
   });
 
-  router.put('/promo-popup', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.put(
+    '/promo-popup',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const enabled = typeof body?.enabled === 'boolean' ? body.enabled : true;
     const badgeText = sanitizeText(body?.badgeText, 80) || 'SPECIAL OFFER';
@@ -1387,11 +2315,19 @@ export function createAdminRouter() {
   });
 
   // ── Partner Institutions & Logos Management ──
-  router.get('/partners', requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
+  router.get(
+    '/partners',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (_req: AuthenticatedRequest, res: Response) => {
     res.json({ partners: readPartners() });
   });
 
-  router.post('/partners', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.post(
+    '/partners',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const name = sanitizeText(body?.name, 120);
     const shortCode = (sanitizeText(body?.shortCode, 12) || name.slice(0, 4)).toUpperCase();
@@ -1449,7 +2385,11 @@ export function createAdminRouter() {
     res.status(201).json({ partner: newPartner, partners: current });
   });
 
-  router.put('/partners/:id', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.put(
+    '/partners/:id',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (req: AuthenticatedRequest, res: Response) => {
     const id = sanitizeText(req.params?.id, 80);
     const store = readStore();
     const current = Array.isArray(store.partners) ? [...store.partners] : [...DEFAULT_PARTNERS];
@@ -1513,7 +2453,11 @@ export function createAdminRouter() {
     res.json({ partner: updated, partners: current });
   });
 
-  router.delete('/partners/:id', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.delete(
+    '/partners/:id',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (req: AuthenticatedRequest, res: Response) => {
     const id = sanitizeText(req.params?.id, 80);
     const store = readStore();
     const current = Array.isArray(store.partners) ? [...store.partners] : [...DEFAULT_PARTNERS];
@@ -1527,7 +2471,11 @@ export function createAdminRouter() {
     res.json({ removedId: id, partners: next });
   });
 
-  router.post('/partners/reset', requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
+  router.post(
+    '/partners/reset',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (_req: AuthenticatedRequest, res: Response) => {
     const store = readStore();
     store.partners = DEFAULT_PARTNERS.map((p) => ({ ...p, palette: { ...p.palette } }));
     writeStore(store);
@@ -1535,11 +2483,19 @@ export function createAdminRouter() {
   });
 
   // ── Flash Sale / Deal of the Week Settings ──
-  router.get('/flash-sale', requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
+  router.get(
+    '/flash-sale',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (_req: AuthenticatedRequest, res: Response) => {
     res.json({ flashSale: readFlashSaleConfig() });
   });
 
-  router.put('/flash-sale', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.put(
+    '/flash-sale',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Record<string, unknown>;
     const enabled = Boolean(body?.enabled);
     const badgeText = sanitizeText(body?.badgeText, 80) || DEFAULT_FLASH_SALE.badgeText;
@@ -1589,11 +2545,19 @@ export function createAdminRouter() {
   });
 
   // ── Storefront Promos (Top Marquee, Combo Deals & Grade Bundles) ──
-  router.get('/storefront-promos', requireAdminAuth, (_req: AuthenticatedRequest, res: Response) => {
+  router.get(
+    '/storefront-promos',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (_req: AuthenticatedRequest, res: Response) => {
     res.json({ storefrontPromos: readStorefrontPromosConfig() });
   });
 
-  router.put('/storefront-promos', requireAdminAuth, (req: AuthenticatedRequest, res: Response) => {
+  router.put(
+    '/storefront-promos',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (req: AuthenticatedRequest, res: Response) => {
     const body = req.body as Partial<StorefrontPromosConfig>;
     if (!body || typeof body !== 'object') {
       res.status(400).json({ error: 'Invalid storefront promos payload.' });
@@ -1614,6 +2578,7 @@ export function createAdminRouter() {
   router.post(
     '/storefront-promos/reset',
     requireAdminAuth,
+    requireRole('owner', 'sales'),
     (_req: AuthenticatedRequest, res: Response) => {
       const store = readStore();
       const resetCopy: StorefrontPromosConfig = {
@@ -1637,6 +2602,168 @@ export function createAdminRouter() {
     }
   );
 
+  // ── Header Navigation & Custom Book Level Pages (Owner Only) ──
+  router.get(
+    '/header-nav',
+    requireAdminAuth,
+    requireRole('owner'),
+    (_req: AuthenticatedRequest, res: Response) => {
+    res.json({ headerNav: readHeaderNavConfig() });
+  });
+
+  router.put(
+    '/header-nav',
+    requireAdminAuth,
+    requireRole('owner'),
+    (req: AuthenticatedRequest, res: Response) => {
+    const body = req.body as Partial<HeaderNavConfig>;
+    if (!body || typeof body !== 'object' || !Array.isArray(body.items)) {
+      res.status(400).json({ error: 'Invalid header navigation payload.' });
+      return;
+    }
+    const normalized = normalizeHeaderNav({
+      items: body.items,
+      updatedAtMs: Date.now(),
+    });
+    const store = readStore();
+    store.headerNav = normalized;
+    writeStore(store);
+    res.json({ headerNav: normalized });
+  });
+
+  router.post(
+    '/header-nav/reset',
+    requireAdminAuth,
+    requireRole('owner'),
+    (_req: AuthenticatedRequest, res: Response) => {
+      const store = readStore();
+      const resetCopy: HeaderNavConfig = {
+        items: DEFAULT_HEADER_NAV.items.map((item) => ({ ...item })),
+        updatedAtMs: Date.now(),
+      };
+      store.headerNav = resetCopy;
+      writeStore(store);
+      res.json({ headerNav: resetCopy });
+    }
+  );
+
+  // ── Social Media Links ──
+  router.get(
+    '/social-links',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (_req: AuthenticatedRequest, res: Response) => {
+    res.json({ socialLinks: readSocialLinksConfig() });
+  });
+
+  router.put(
+    '/social-links',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (req: AuthenticatedRequest, res: Response) => {
+    const body = req.body as Partial<SocialLinksConfig>;
+    if (!body || typeof body !== 'object' || !Array.isArray(body.items)) {
+      res.status(400).json({ error: 'Invalid social links payload.' });
+      return;
+    }
+    for (const entry of body.items) {
+      if (!entry || typeof entry !== 'object') continue;
+      const rawUrl = typeof entry.url === 'string' ? entry.url.trim() : '';
+      if (rawUrl && !validateSocialUrl(rawUrl)) {
+        const label = sanitizeText(entry.label, 30) || sanitizeText(entry.platform, 20) || 'Social';
+        res.status(400).json({
+          error: `Please paste a valid ${label} link (for example https://www.${String(entry.platform || 'facebook').toLowerCase()}.com/yourpage).`,
+        });
+        return;
+      }
+    }
+    const normalized = normalizeSocialLinks({
+      items: body.items,
+      updatedAtMs: Date.now(),
+    });
+    const store = readStore();
+    store.socialLinks = normalized;
+    writeStore(store);
+    res.json({ socialLinks: normalized });
+  });
+
+  // ── Customer Testimonials ──
+  router.get(
+    '/testimonials',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (_req: AuthenticatedRequest, res: Response) => {
+    res.json({ testimonials: readTestimonialsConfig() });
+  });
+
+  router.put(
+    '/testimonials',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (req: AuthenticatedRequest, res: Response) => {
+    const body = req.body as Partial<TestimonialsConfig>;
+    if (!body || typeof body !== 'object') {
+      res.status(400).json({ error: 'Invalid testimonials payload.' });
+      return;
+    }
+    const normalized = normalizeTestimonials({
+      enabled: body.enabled,
+      headline: body.headline,
+      subtitle: body.subtitle,
+      items: body.items,
+      updatedAtMs: Date.now(),
+    });
+    const store = readStore();
+    store.testimonials = normalized;
+    writeStore(store);
+    res.json({ testimonials: normalized });
+  });
+
+  router.post(
+    '/testimonials/reset',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (_req: AuthenticatedRequest, res: Response) => {
+      const store = readStore();
+      const resetCopy: TestimonialsConfig = {
+        ...DEFAULT_TESTIMONIALS,
+        items: DEFAULT_TESTIMONIALS.items.map((item) => ({ ...item })),
+        updatedAtMs: Date.now(),
+      };
+      store.testimonials = resetCopy;
+      writeStore(store);
+      res.json({ testimonials: resetCopy });
+    }
+  );
+
+  // ── Newsletter Subscribers ──
+  router.get(
+    '/newsletter',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (_req: AuthenticatedRequest, res: Response) => {
+    const store = readStore();
+    res.json({ subscribers: store.newsletterSubscribers ?? [] });
+  });
+
+  router.delete(
+    '/newsletter/:id',
+    requireAdminAuth,
+    requireRole('owner', 'sales'),
+    (req: AuthenticatedRequest, res: Response) => {
+    const id = sanitizeText(req.params?.id, 80);
+    const store = readStore();
+    const current = store.newsletterSubscribers ?? [];
+    const next = current.filter((s) => s.id !== id);
+    if (next.length === current.length) {
+      res.status(404).json({ error: 'Subscriber not found.' });
+      return;
+    }
+    store.newsletterSubscribers = next;
+    writeStore(store);
+    res.json({ removedId: id, subscribers: next });
+  });
+
   return router;
 }
 
@@ -1657,6 +2784,43 @@ export function createCatalogRouter() {
 
   router.get('/storefront-promos', (_req: Request, res: Response) => {
     res.json({ storefrontPromos: readStorefrontPromosConfig() });
+  });
+
+  router.get('/header-nav', (_req: Request, res: Response) => {
+    res.json({ headerNav: readHeaderNavConfig() });
+  });
+
+  router.get('/social-links', (_req: Request, res: Response) => {
+    res.json({ socialLinks: readSocialLinksConfig() });
+  });
+
+  router.get('/testimonials', (_req: Request, res: Response) => {
+    res.json({ testimonials: readTestimonialsConfig() });
+  });
+
+  router.post('/newsletter', (req: Request, res: Response) => {
+    const body = req.body as { email?: unknown };
+    const email = typeof body?.email === 'string' ? body.email.trim().toLowerCase().slice(0, 180) : '';
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+    const store = readStore();
+    const list = Array.isArray(store.newsletterSubscribers) ? [...store.newsletterSubscribers] : [];
+    const existing = list.find((s) => s.email === email);
+    if (existing) {
+      res.json({ ok: true, alreadySubscribed: true });
+      return;
+    }
+    const entry: NewsletterSubscriber = {
+      id: `sub_${Date.now()}_${crypto.randomBytes(2).toString('hex')}`,
+      email,
+      subscribedAtIso: new Date().toISOString(),
+    };
+    list.unshift(entry);
+    store.newsletterSubscribers = list.slice(0, 2000);
+    writeStore(store);
+    res.status(201).json({ ok: true, alreadySubscribed: false });
   });
 
   router.get('/partners', (_req: Request, res: Response) => {

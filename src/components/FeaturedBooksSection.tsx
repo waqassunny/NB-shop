@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowRight,
   ChevronLeft,
@@ -42,6 +42,7 @@ function FeaturedReplicaCard({
   isHighlighted,
   index,
   prefersReducedMotion,
+  disableScrollAnim = false,
   onToggleWishlist,
   onInspectBook,
   onAddToCart,
@@ -51,36 +52,19 @@ function FeaturedReplicaCard({
   isHighlighted: boolean;
   index: number;
   prefersReducedMotion: boolean | null;
+  disableScrollAnim?: boolean;
   onToggleWishlist: (id: string) => void;
   onInspectBook: (book: BookItem) => void;
   onAddToCart: (book: BookItem) => void;
 }) {
-  return (
-    <motion.article
-      initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
-      whileInView={{ opacity: 1, y: 0 }}
-      viewport={{ once: true, amount: 0.1 }}
-      animate={
-        prefersReducedMotion
-          ? undefined
-          : {
-              y: isHighlighted ? -6 : 0,
-              scale: isHighlighted ? 1.02 : 1,
-            }
-      }
-      whileHover={prefersReducedMotion ? undefined : { y: -7, scale: 1.025, rotateX: 2, rotateY: -2 }}
-      transition={{
-        type: 'spring',
-        stiffness: 250,
-        damping: 22,
-        delay: Math.min(index * 0.04, 0.25),
-      }}
-      className={`group bg-surface-elevated rounded-xl overflow-hidden flex flex-col justify-between border transition-shadow duration-200 ${
-        isHighlighted
-          ? 'border-ink-950 card-3d-surface-active ring-2 ring-gold-400/75'
-          : 'border-royal-700/35 card-3d-surface hover:border-ink-950'
-      }`}
-    >
+  const cardClasses = `group bg-surface-elevated rounded-xl overflow-hidden flex flex-col justify-between border transition-all duration-300 h-full ${
+    isHighlighted
+      ? 'border-ink-950 card-3d-surface-active ring-2 ring-gold-400/75'
+      : 'border-royal-700/35 card-3d-surface hover:border-ink-950'
+  }`;
+
+  const cardInner = (
+    <>
       {/* Top Book Image Area with Brand Ribbon */}
       <div className="relative pt-4 pb-0 bg-gradient-to-b from-surface-soft to-surface-elevated">
         <button
@@ -182,33 +166,16 @@ function FeaturedReplicaCard({
           SHOP NOW
         </button>
       </div>
-    </motion.article>
+    </>
   );
-}
 
-function BookShopCard({
-  book,
-  saved,
-  isHighlighted,
-  index,
-  prefersReducedMotion,
-  onToggleWishlist,
-  onInspectBook,
-  onAddToCart,
-}: {
-  book: BookItem;
-  saved: boolean;
-  isHighlighted: boolean;
-  index: number;
-  prefersReducedMotion: boolean | null;
-  onToggleWishlist: (id: string) => void;
-  onInspectBook: (book: BookItem) => void;
-  onAddToCart: (book: BookItem) => void;
-}) {
-  const discountPct =
-    book.originalPricePkr && book.originalPricePkr > book.pricePkr
-      ? Math.round(((book.originalPricePkr - book.pricePkr) / book.originalPricePkr) * 100)
-      : 0;
+  if (disableScrollAnim) {
+    return (
+      <article className={`${cardClasses} hover:-translate-y-1.5 hover:scale-[1.02]`}>
+        {cardInner}
+      </article>
+    );
+  }
 
   return (
     <motion.article
@@ -230,12 +197,47 @@ function BookShopCard({
         damping: 22,
         delay: Math.min(index * 0.04, 0.25),
       }}
-      className={`group bg-surface-elevated rounded-xl p-4 flex flex-col justify-between border transition-shadow duration-200 h-full ${
-        isHighlighted
-          ? 'border-royal-700 card-3d-surface-active ring-2 ring-gold-400/75'
-          : 'border-blue-200/80 card-3d-surface hover:border-ink-950'
-      }`}
+      className={cardClasses}
     >
+      {cardInner}
+    </motion.article>
+  );
+}
+
+function BookShopCard({
+  book,
+  saved,
+  isHighlighted,
+  index,
+  prefersReducedMotion,
+  disableScrollAnim = false,
+  onToggleWishlist,
+  onInspectBook,
+  onAddToCart,
+}: {
+  book: BookItem;
+  saved: boolean;
+  isHighlighted: boolean;
+  index: number;
+  prefersReducedMotion: boolean | null;
+  disableScrollAnim?: boolean;
+  onToggleWishlist: (id: string) => void;
+  onInspectBook: (book: BookItem) => void;
+  onAddToCart: (book: BookItem) => void;
+}) {
+  const discountPct =
+    book.originalPricePkr && book.originalPricePkr > book.pricePkr
+      ? Math.round(((book.originalPricePkr - book.pricePkr) / book.originalPricePkr) * 100)
+      : 0;
+
+  const cardClasses = `group bg-surface-elevated rounded-xl p-4 flex flex-col justify-between border transition-all duration-300 h-full ${
+    isHighlighted
+      ? 'border-royal-700 card-3d-surface-active ring-2 ring-gold-400/75'
+      : 'border-blue-200/80 card-3d-surface hover:border-ink-950'
+  }`;
+
+  const cardInner = (
+    <>
       <div>
         <div className="relative bg-surface-soft rounded-lg p-3.5 mb-3.5 flex items-center justify-center">
           {discountPct > 0 && (
@@ -319,6 +321,40 @@ function BookShopCard({
           </button>
         </div>
       </div>
+    </>
+  );
+
+  if (disableScrollAnim) {
+    return (
+      <article className={`${cardClasses} hover:-translate-y-1.5 hover:scale-[1.02]`}>
+        {cardInner}
+      </article>
+    );
+  }
+
+  return (
+    <motion.article
+      initial={prefersReducedMotion ? false : { opacity: 0, y: 18 }}
+      whileInView={{ opacity: 1, y: 0 }}
+      viewport={{ once: true, amount: 0.1 }}
+      animate={
+        prefersReducedMotion
+          ? undefined
+          : {
+              y: isHighlighted ? -6 : 0,
+              scale: isHighlighted ? 1.02 : 1,
+            }
+      }
+      whileHover={prefersReducedMotion ? undefined : { y: -7, scale: 1.025, rotateX: 2, rotateY: -2 }}
+      transition={{
+        type: 'spring',
+        stiffness: 250,
+        damping: 22,
+        delay: Math.min(index * 0.04, 0.25),
+      }}
+      className={cardClasses}
+    >
+      {cardInner}
     </motion.article>
   );
 }
@@ -341,23 +377,27 @@ export function FeaturedBooksSection({
   const [showFullGrid, setShowFullGrid] = useState(false);
 
   const [isFeaturedPaused, setIsFeaturedPaused] = useState(false);
+  const [isFeaturedHovered, setIsFeaturedHovered] = useState(false);
+  const [featuredDir, setFeaturedDir] = useState<'left' | 'right'>('left');
+
   const [isNovelsPaused, setIsNovelsPaused] = useState(false);
+  const [isNovelsHovered, setIsNovelsHovered] = useState(false);
+  const [novelsDir, setNovelsDir] = useState<'left' | 'right'>('right');
+
   const [isAcademicPaused, setIsAcademicPaused] = useState(false);
+  const [isAcademicHovered, setIsAcademicHovered] = useState(false);
+  const [academicDir, setAcademicDir] = useState<'left' | 'right'>('left');
+
   const [isNewPaused, setIsNewPaused] = useState(false);
+  const [isNewHovered, setIsNewHovered] = useState(false);
+  const [newDir, setNewDir] = useState<'left' | 'right'>('right');
+
   const [isGridPaused, setIsGridPaused] = useState(false);
   const [isAuthorPaused, setIsAuthorPaused] = useState(false);
 
-  const [activeFeaturedIdx, setActiveFeaturedIdx] = useState(0);
-  const [activeNovelIdx, setActiveNovelIdx] = useState(0);
-  const [activeAcademicIdx, setActiveAcademicIdx] = useState(0);
-  const [activeNewIdx, setActiveNewIdx] = useState(0);
   const [activeGridIdx, setActiveGridIdx] = useState(0);
   const [activeAuthorIdx, setActiveAuthorIdx] = useState(0);
 
-  const featuredSliderRef = useRef<HTMLDivElement | null>(null);
-  const novelsSliderRef = useRef<HTMLDivElement | null>(null);
-  const academicSliderRef = useRef<HTMLDivElement | null>(null);
-  const newSliderRef = useRef<HTMLDivElement | null>(null);
   const { ref: sectionRef, inView } = useInViewport<HTMLElement>('320px');
 
   const isFilteredMode =
@@ -424,77 +464,31 @@ export function FeaturedBooksSection({
     [catalogBooks]
   );
 
-  const getCardStride = (el: HTMLDivElement): number => {
-    const children = el.children;
-    if (children.length >= 2) {
-      const first = children[0] as HTMLElement;
-      const second = children[1] as HTMLElement;
-      const diff = second.offsetLeft - first.offsetLeft;
-      if (diff > 40) return diff;
+  const buildLoopList = (items: BookItem[], minCards = 8): BookItem[] => {
+    if (items.length === 0) return [];
+    const out: BookItem[] = [];
+    while (out.length < minCards) {
+      out.push(...items);
     }
-    if (children.length >= 1) {
-      const first = children[0] as HTMLElement;
-      if (first.offsetWidth > 40) return first.offsetWidth + 16;
-    }
-    return 240;
+    return out;
   };
 
-  const advanceCarousel = (el: HTMLDivElement | null) => {
-    if (!el) return;
-    const maxScroll = el.scrollWidth - el.clientWidth;
-    if (maxScroll <= 10) return;
-    const stride = getCardStride(el);
-    if (el.scrollLeft >= maxScroll - Math.min(24, stride * 0.15)) {
-      el.scrollTo({ left: 0, behavior: 'smooth' });
-    } else {
-      const nextLeft = Math.min(maxScroll, el.scrollLeft + stride);
-      el.scrollTo({ left: nextLeft, behavior: 'smooth' });
-    }
-  };
-
-  // Auto-slide & spotlight: SHOP OUR FEATURED BOOKS
-  useEffect(() => {
-    if (!inView || isFeaturedPaused || featuredCarouselBooks.length === 0) return;
-    const timer = window.setInterval(() => {
-      setActiveFeaturedIdx((prev) => (prev + 1) % featuredCarouselBooks.length);
-      advanceCarousel(featuredSliderRef.current);
-    }, 2800);
-    return () => window.clearInterval(timer);
-  }, [inView, isFeaturedPaused, featuredCarouselBooks.length]);
-
-  // Auto-slide & spotlight: SHOP OUR BESTSELLING NOVELS
-  useEffect(() => {
-    if (!inView || isNovelsPaused || novelsCarouselBooks.length === 0) return;
-    const timer = window.setInterval(() => {
-      setActiveNovelIdx((prev) => (prev + 1) % novelsCarouselBooks.length);
-      advanceCarousel(novelsSliderRef.current);
-    }, 3100);
-    return () => window.clearInterval(timer);
-  }, [inView, isNovelsPaused, novelsCarouselBooks.length]);
-
-  // Auto-slide & spotlight: Academic, Law & Cambridge Shelf
-  useEffect(() => {
-    if (!inView || isAcademicPaused || isFilteredMode || academicBooks.length === 0) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setActiveAcademicIdx((prev) => (prev + 1) % academicBooks.length);
-      advanceCarousel(academicSliderRef.current);
-    }, 3200);
-    return () => window.clearInterval(timer);
-  }, [inView, isAcademicPaused, isFilteredMode, academicBooks.length]);
-
-  // Auto-slide & spotlight: New Arrivals & Deal Bundles Shelf
-  useEffect(() => {
-    if (!inView || isNewPaused || isFilteredMode || newArrivalBooks.length === 0) {
-      return;
-    }
-    const timer = window.setInterval(() => {
-      setActiveNewIdx((prev) => (prev + 1) % newArrivalBooks.length);
-      advanceCarousel(newSliderRef.current);
-    }, 3600);
-    return () => window.clearInterval(timer);
-  }, [inView, isNewPaused, isFilteredMode, newArrivalBooks.length]);
+  const featuredLoopBooks = useMemo(
+    () => buildLoopList(featuredCarouselBooks, 8),
+    [featuredCarouselBooks]
+  );
+  const novelsLoopBooks = useMemo(
+    () => buildLoopList(novelsCarouselBooks, 8),
+    [novelsCarouselBooks]
+  );
+  const academicLoopBooks = useMemo(
+    () => buildLoopList(academicBooks, 8),
+    [academicBooks]
+  );
+  const newLoopBooks = useMemo(
+    () => buildLoopList(newArrivalBooks, 8),
+    [newArrivalBooks]
+  );
 
   // Auto-spotlight: Filtered Catalog Cards
   useEffect(() => {
@@ -516,29 +510,6 @@ export function FeaturedBooksSection({
     return () => window.clearInterval(timer);
   }, [inView, isAuthorPaused]);
 
-  const scrollHorizontalShelf = (
-    ref: React.RefObject<HTMLDivElement | null>,
-    direction: 'left' | 'right'
-  ) => {
-    const el = ref.current;
-    if (!el) return;
-    const maxScroll = el.scrollWidth - el.clientWidth;
-    const stride = getCardStride(el);
-    if (direction === 'right') {
-      if (el.scrollLeft >= maxScroll - 16) {
-        el.scrollTo({ left: 0, behavior: 'smooth' });
-      } else {
-        el.scrollTo({ left: Math.min(maxScroll, el.scrollLeft + stride), behavior: 'smooth' });
-      }
-    } else {
-      if (el.scrollLeft <= 16) {
-        el.scrollTo({ left: maxScroll, behavior: 'smooth' });
-      } else {
-        el.scrollTo({ left: Math.max(0, el.scrollLeft - stride), behavior: 'smooth' });
-      }
-    }
-  };
-
   const handleAuthorFilter = (authorName: string) => {
     const lastToken = authorName.split(' ').slice(-1)[0];
     onShelfTabChange('all');
@@ -553,82 +524,115 @@ export function FeaturedBooksSection({
   return (
     <section ref={sectionRef} id="books" className="bg-surface-card border-b border-blue-200/80 py-14">
       <div className="max-w-[1320px] mx-auto px-4 sm:px-6 lg:px-8">
-        {/* SHOP OUR FEATURED BOOKS — Auto-Sliding 6-Card Horizontal Carousel */}
-        <div
-          className="mb-14"
-          onPointerEnter={(e) => {
-            if (e.pointerType === 'mouse') setIsFeaturedPaused(true);
-          }}
-          onPointerLeave={(e) => {
-            if (e.pointerType === 'mouse') setIsFeaturedPaused(false);
-          }}
-        >
-          <div className="flex items-center justify-between gap-4 mb-6">
-            <h2 className="font-sans text-xl sm:text-2xl font-extrabold tracking-tight text-ink-950 uppercase">
-              SHOP OUR FEATURED BOOKS
-            </h2>
-
-            <div className="flex items-center gap-2 shrink-0">
-              <button
-                type="button"
-                onClick={() => setIsFeaturedPaused((p) => !p)}
-                aria-label={isFeaturedPaused ? 'Resume featured books animation' : 'Pause featured books animation'}
-                className="w-9 h-9 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
-              >
-                {isFeaturedPaused ? <Play className="w-3.5 h-3.5 ml-0.5" /> : <Pause className="w-3.5 h-3.5" />}
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollHorizontalShelf(featuredSliderRef, 'left')}
-                aria-label="Scroll featured books left"
-                className="w-9 h-9 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <ChevronLeft className="w-4 h-4" />
-              </button>
-              <button
-                type="button"
-                onClick={() => scrollHorizontalShelf(featuredSliderRef, 'right')}
-                aria-label="Scroll featured books right"
-                className="w-9 h-9 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
-              >
-                <ChevronRight className="w-4 h-4" />
-              </button>
-            </div>
-          </div>
-
-          <div
-            ref={featuredSliderRef}
-            className="relative perspective-3d flex gap-4 overflow-x-auto pt-2 pb-4 snap-x snap-proximity"
-          >
-            {featuredCarouselBooks.map((book, idx) => (
-              <div
-                key={book.id}
-                className="w-[210px] sm:w-[215px] lg:w-[calc((100%-80px)/6)] min-w-[196px] shrink-0 snap-start"
-              >
-                <FeaturedReplicaCard
-                  book={book}
-                  saved={wishlistIds.includes(book.id)}
-                  isHighlighted={idx === activeFeaturedIdx}
-                  index={idx}
-                  prefersReducedMotion={prefersReducedMotion}
-                  onToggleWishlist={onToggleWishlist}
-                  onInspectBook={onInspectBook}
-                  onAddToCart={onAddToCart}
-                />
-              </div>
-            ))}
-          </div>
-        </div>
-
-        {/* SHOP OUR BESTSELLING NOVELS — Matching Auto-Sliding 6-Card Horizontal Carousel */}
-        {novelsCarouselBooks.length > 0 && (
+        {/* SHOP OUR FEATURED BOOKS — Continuous Slow Rotating Card Carousel */}
+        {featuredLoopBooks.length > 0 && (
           <div
             className="mb-14"
             onPointerEnter={(e) => {
-              if (e.pointerType === 'mouse') setIsNovelsPaused(true);
+              if (e.pointerType === 'mouse') setIsFeaturedHovered(true);
             }}
             onPointerLeave={(e) => {
-              if (e.pointerType === 'mouse') setIsNovelsPaused(false);
+              if (e.pointerType === 'mouse') setIsFeaturedHovered(false);
+            }}
+          >
+            <div className="flex items-center justify-between gap-4 mb-6">
+              <h2 className="font-sans text-xl sm:text-2xl font-extrabold tracking-tight text-ink-950 uppercase">
+                SHOP OUR FEATURED BOOKS
+              </h2>
+
+              <div className="flex items-center gap-2 shrink-0">
+                <button
+                  type="button"
+                  onClick={() => setIsFeaturedPaused((p) => !p)}
+                  aria-label={isFeaturedPaused ? 'Resume featured books rotation' : 'Pause featured books rotation'}
+                  className="w-9 h-9 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
+                >
+                  {isFeaturedPaused ? <Play className="w-3.5 h-3.5 ml-0.5" /> : <Pause className="w-3.5 h-3.5" />}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeaturedDir('left');
+                    setIsFeaturedPaused(false);
+                  }}
+                  aria-label="Rotate featured books left"
+                  className={`w-9 h-9 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    featuredDir === 'left'
+                      ? 'border-royal-700 bg-royal-700 text-white'
+                      : 'border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950'
+                  }`}
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setFeaturedDir('right');
+                    setIsFeaturedPaused(false);
+                  }}
+                  aria-label="Rotate featured books right"
+                  className={`w-9 h-9 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    featuredDir === 'right'
+                      ? 'border-royal-700 bg-royal-700 text-white'
+                      : 'border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950'
+                  }`}
+                >
+                  <ChevronRight className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div className="relative overflow-hidden py-3 [mask-image:linear-gradient(to_right,transparent,black_20px,black_calc(100%-20px),transparent)]">
+              <div
+                className={`naimal-cards-marquee-track ${
+                  featuredDir === 'right' ? 'naimal-cards-marquee-reverse' : ''
+                } ${isFeaturedPaused || isFeaturedHovered ? 'naimal-cards-marquee-paused' : ''}`}
+                style={
+                  {
+                    '--cards-marquee-duration': `${Math.max(48, featuredLoopBooks.length * 4.5)}s`,
+                  } as React.CSSProperties
+                }
+              >
+                {[0, 1].map((copyIdx) => (
+                  <div
+                    key={copyIdx}
+                    aria-hidden={copyIdx === 1}
+                    className="flex flex-nowrap shrink-0 gap-4 pr-4"
+                  >
+                    {featuredLoopBooks.map((book, idx) => (
+                      <div
+                        key={`feat-${copyIdx}-${book.id}-${idx}`}
+                        className="w-[202px] sm:w-[212px] shrink-0"
+                      >
+                        <FeaturedReplicaCard
+                          book={book}
+                          saved={wishlistIds.includes(book.id)}
+                          isHighlighted={false}
+                          index={idx}
+                          prefersReducedMotion={prefersReducedMotion}
+                          disableScrollAnim
+                          onToggleWishlist={onToggleWishlist}
+                          onInspectBook={onInspectBook}
+                          onAddToCart={onAddToCart}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* SHOP OUR BESTSELLING NOVELS — Continuous Slow Rotating Card Carousel */}
+        {novelsLoopBooks.length > 0 && (
+          <div
+            className="mb-14"
+            onPointerEnter={(e) => {
+              if (e.pointerType === 'mouse') setIsNovelsHovered(true);
+            }}
+            onPointerLeave={(e) => {
+              if (e.pointerType === 'mouse') setIsNovelsHovered(false);
             }}
           >
             <div className="flex items-center justify-between gap-4 mb-6">
@@ -655,8 +659,8 @@ export function FeaturedBooksSection({
                   onClick={() => setIsNovelsPaused((p) => !p)}
                   aria-label={
                     isNovelsPaused
-                      ? 'Resume novels slider animation'
-                      : 'Pause novels slider animation'
+                      ? 'Resume novels slider rotation'
+                      : 'Pause novels slider rotation'
                   }
                   className="w-9 h-9 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
                 >
@@ -668,44 +672,75 @@ export function FeaturedBooksSection({
                 </button>
                 <button
                   type="button"
-                  onClick={() => scrollHorizontalShelf(novelsSliderRef, 'left')}
-                  aria-label="Scroll novels left"
-                  className="w-9 h-9 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
+                  onClick={() => {
+                    setNovelsDir('left');
+                    setIsNovelsPaused(false);
+                  }}
+                  aria-label="Rotate novels left"
+                  className={`w-9 h-9 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    novelsDir === 'left'
+                      ? 'border-royal-700 bg-royal-700 text-white'
+                      : 'border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950'
+                  }`}
                 >
                   <ChevronLeft className="w-4 h-4" />
                 </button>
                 <button
                   type="button"
-                  onClick={() => scrollHorizontalShelf(novelsSliderRef, 'right')}
-                  aria-label="Scroll novels right"
-                  className="w-9 h-9 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
+                  onClick={() => {
+                    setNovelsDir('right');
+                    setIsNovelsPaused(false);
+                  }}
+                  aria-label="Rotate novels right"
+                  className={`w-9 h-9 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                    novelsDir === 'right'
+                      ? 'border-royal-700 bg-royal-700 text-white'
+                      : 'border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950'
+                  }`}
                 >
                   <ChevronRight className="w-4 h-4" />
                 </button>
               </div>
             </div>
 
-            <div
-              ref={novelsSliderRef}
-              className="relative perspective-3d flex gap-4 overflow-x-auto pt-2 pb-4 snap-x snap-proximity"
-            >
-              {novelsCarouselBooks.map((book, idx) => (
-                <div
-                  key={book.id}
-                  className="w-[210px] sm:w-[215px] lg:w-[calc((100%-80px)/6)] min-w-[196px] shrink-0 snap-start"
-                >
-                  <FeaturedReplicaCard
-                    book={book}
-                    saved={wishlistIds.includes(book.id)}
-                    isHighlighted={idx === activeNovelIdx % novelsCarouselBooks.length}
-                    index={idx}
-                    prefersReducedMotion={prefersReducedMotion}
-                    onToggleWishlist={onToggleWishlist}
-                    onInspectBook={onInspectBook}
-                    onAddToCart={onAddToCart}
-                  />
-                </div>
-              ))}
+            <div className="relative overflow-hidden py-3 [mask-image:linear-gradient(to_right,transparent,black_20px,black_calc(100%-20px),transparent)]">
+              <div
+                className={`naimal-cards-marquee-track ${
+                  novelsDir === 'right' ? 'naimal-cards-marquee-reverse' : ''
+                } ${isNovelsPaused || isNovelsHovered ? 'naimal-cards-marquee-paused' : ''}`}
+                style={
+                  {
+                    '--cards-marquee-duration': `${Math.max(54, novelsLoopBooks.length * 4.8)}s`,
+                  } as React.CSSProperties
+                }
+              >
+                {[0, 1].map((copyIdx) => (
+                  <div
+                    key={copyIdx}
+                    aria-hidden={copyIdx === 1}
+                    className="flex flex-nowrap shrink-0 gap-4 pr-4"
+                  >
+                    {novelsLoopBooks.map((book, idx) => (
+                      <div
+                        key={`novel-${copyIdx}-${book.id}-${idx}`}
+                        className="w-[202px] sm:w-[212px] shrink-0"
+                      >
+                        <FeaturedReplicaCard
+                          book={book}
+                          saved={wishlistIds.includes(book.id)}
+                          isHighlighted={false}
+                          index={idx}
+                          prefersReducedMotion={prefersReducedMotion}
+                          disableScrollAnim
+                          onToggleWishlist={onToggleWishlist}
+                          onInspectBook={onInspectBook}
+                          onAddToCart={onAddToCart}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         )}
@@ -854,170 +889,236 @@ export function FeaturedBooksSection({
           </div>
         ) : (
           <div className="space-y-14">
-            {/* Shelf 1: Cambridge O/A Level, Law & University Editions (Auto-Sliding Carousel) */}
-            <div
-              onPointerEnter={(e) => {
-                if (e.pointerType === 'mouse') setIsAcademicPaused(true);
-              }}
-              onPointerLeave={(e) => {
-                if (e.pointerType === 'mouse') setIsAcademicPaused(false);
-              }}
-            >
-              <div className="flex flex-wrap items-end justify-between gap-4 mb-6 pb-3 border-b-2 border-royal-700">
-                <div>
-                  <p className="text-xs font-bold text-royal-700 mb-1">
-                    Academic &amp; Exam Preparation
-                  </p>
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink-950">
-                    Cambridge, Law &amp; University Textbooks
-                  </h2>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setIsAcademicPaused((p) => !p)}
-                      aria-label={isAcademicPaused ? 'Resume academic shelf slider' : 'Pause academic shelf slider'}
-                      className="w-8 h-8 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      {isAcademicPaused ? <Play className="w-3.5 h-3.5 ml-0.5" /> : <Pause className="w-3.5 h-3.5" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollHorizontalShelf(academicSliderRef, 'left')}
-                      aria-label="Scroll academic textbooks left"
-                      className="w-8 h-8 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollHorizontalShelf(academicSliderRef, 'right')}
-                      aria-label="Scroll academic textbooks right"
-                      className="w-8 h-8 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => setShowFullGrid(true)}
-                    className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-royal-700 hover:text-ink-950 whitespace-nowrap cursor-pointer"
-                  >
-                    <span>Browse All {catalogBooks.length} Titles</span>
-                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                  </button>
-                </div>
-              </div>
-
+            {/* Shelf 1: Cambridge O/A Level, Law & University Editions (Continuous Slow Carousel) */}
+            {academicLoopBooks.length > 0 && (
               <div
-                ref={academicSliderRef}
-                className="relative perspective-3d flex gap-4 sm:gap-5 overflow-x-auto pt-2 pb-4 snap-x snap-proximity"
+                onPointerEnter={(e) => {
+                  if (e.pointerType === 'mouse') setIsAcademicHovered(true);
+                }}
+                onPointerLeave={(e) => {
+                  if (e.pointerType === 'mouse') setIsAcademicHovered(false);
+                }}
               >
-                {academicBooks.map((book, idx) => (
+                <div className="flex flex-wrap items-end justify-between gap-4 mb-6 pb-3 border-b-2 border-royal-700">
+                  <div>
+                    <p className="text-xs font-bold text-royal-700 mb-1">
+                      Academic &amp; Exam Preparation
+                    </p>
+                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink-950">
+                      Cambridge, Law &amp; University Textbooks
+                    </h2>
+                  </div>
+
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setIsAcademicPaused((p) => !p)}
+                        aria-label={isAcademicPaused ? 'Resume academic shelf rotation' : 'Pause academic shelf rotation'}
+                        className="w-8 h-8 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        {isAcademicPaused ? <Play className="w-3.5 h-3.5 ml-0.5" /> : <Pause className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAcademicDir('left');
+                          setIsAcademicPaused(false);
+                        }}
+                        aria-label="Rotate academic textbooks left"
+                        className={`w-8 h-8 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                          academicDir === 'left'
+                            ? 'border-royal-700 bg-royal-700 text-white'
+                            : 'border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950'
+                        }`}
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setAcademicDir('right');
+                          setIsAcademicPaused(false);
+                        }}
+                        aria-label="Rotate academic textbooks right"
+                        className={`w-8 h-8 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                          academicDir === 'right'
+                            ? 'border-royal-700 bg-royal-700 text-white'
+                            : 'border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950'
+                        }`}
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowFullGrid(true)}
+                      className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-royal-700 hover:text-ink-950 whitespace-nowrap cursor-pointer"
+                    >
+                      <span>Browse All {catalogBooks.length} Titles</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative overflow-hidden py-3 [mask-image:linear-gradient(to_right,transparent,black_20px,black_calc(100%-20px),transparent)]">
                   <div
-                    key={book.id}
-                    className="w-[215px] sm:w-[235px] lg:w-[calc((100%-80px)/5)] min-w-[205px] shrink-0 snap-start"
+                    className={`naimal-cards-marquee-track ${
+                      academicDir === 'right' ? 'naimal-cards-marquee-reverse' : ''
+                    } ${isAcademicPaused || isAcademicHovered ? 'naimal-cards-marquee-paused' : ''}`}
+                    style={
+                      {
+                        '--cards-marquee-duration': `${Math.max(56, academicLoopBooks.length * 4.8)}s`,
+                      } as React.CSSProperties
+                    }
                   >
-                    <BookShopCard
-                      book={book}
-                      saved={wishlistIds.includes(book.id)}
-                      isHighlighted={idx === activeAcademicIdx}
-                      index={idx}
-                      prefersReducedMotion={prefersReducedMotion}
-                      onToggleWishlist={onToggleWishlist}
-                      onInspectBook={onInspectBook}
-                      onAddToCart={onAddToCart}
-                    />
+                    {[0, 1].map((copyIdx) => (
+                      <div
+                        key={copyIdx}
+                        aria-hidden={copyIdx === 1}
+                        className="flex flex-nowrap shrink-0 gap-4 sm:gap-5 pr-4 sm:pr-5"
+                      >
+                        {academicLoopBooks.map((book, idx) => (
+                          <div
+                            key={`acad-${copyIdx}-${book.id}-${idx}`}
+                            className="w-[215px] sm:w-[235px] shrink-0"
+                          >
+                            <BookShopCard
+                              book={book}
+                              saved={wishlistIds.includes(book.id)}
+                              isHighlighted={false}
+                              index={idx}
+                              prefersReducedMotion={prefersReducedMotion}
+                              disableScrollAnim
+                              onToggleWishlist={onToggleWishlist}
+                              onInspectBook={onInspectBook}
+                              onAddToCart={onAddToCart}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ))}
                   </div>
-                ))}
-              </div>
-            </div>
-
-            {/* Shelf 2: New Arrivals & Bundle Deals (Auto-Sliding Carousel) */}
-            <div
-              onPointerEnter={(e) => {
-                if (e.pointerType === 'mouse') setIsNewPaused(true);
-              }}
-              onPointerLeave={(e) => {
-                if (e.pointerType === 'mouse') setIsNewPaused(false);
-              }}
-            >
-              <div className="flex flex-wrap items-end justify-between gap-4 mb-6 pb-3 border-b-2 border-gold-500">
-                <div>
-                  <p className="text-xs font-bold text-royal-700 mb-1">Fresh Stock</p>
-                  <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink-950">
-                    New Arrivals &amp; Deal Bundles
-                  </h2>
-                </div>
-
-                <div className="flex items-center gap-3">
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={() => setIsNewPaused((p) => !p)}
-                      aria-label={isNewPaused ? 'Resume new arrivals slider' : 'Pause new arrivals slider'}
-                      className="w-8 h-8 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      {isNewPaused ? <Play className="w-3.5 h-3.5 ml-0.5" /> : <Pause className="w-3.5 h-3.5" />}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollHorizontalShelf(newSliderRef, 'left')}
-                      aria-label="Scroll new arrivals left"
-                      className="w-8 h-8 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <ChevronLeft className="w-4 h-4" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => scrollHorizontalShelf(newSliderRef, 'right')}
-                      aria-label="Scroll new arrivals right"
-                      className="w-8 h-8 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
-                    >
-                      <ChevronRight className="w-4 h-4" />
-                    </button>
-                  </div>
-
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onShelfTabChange('new_arrivals');
-                      setShowFullGrid(true);
-                    }}
-                    className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-royal-700 hover:text-ink-950 whitespace-nowrap cursor-pointer"
-                  >
-                    <span>View New Arrivals</span>
-                    <ArrowRight className="w-4 h-4" aria-hidden="true" />
-                  </button>
                 </div>
               </div>
+            )}
 
+            {/* Shelf 2: New Arrivals & Bundle Deals (Continuous Slow Carousel) */}
+            {newLoopBooks.length > 0 && (
               <div
-                ref={newSliderRef}
-                className="relative perspective-3d flex gap-4 sm:gap-5 overflow-x-auto pt-2 pb-4 snap-x snap-proximity"
+                onPointerEnter={(e) => {
+                  if (e.pointerType === 'mouse') setIsNewHovered(true);
+                }}
+                onPointerLeave={(e) => {
+                  if (e.pointerType === 'mouse') setIsNewHovered(false);
+                }}
               >
-                {newArrivalBooks.map((book, idx) => (
-                  <div
-                    key={book.id}
-                    className="w-[215px] sm:w-[235px] lg:w-[calc((100%-80px)/5)] min-w-[205px] shrink-0 snap-start"
-                  >
-                    <BookShopCard
-                      book={book}
-                      saved={wishlistIds.includes(book.id)}
-                      isHighlighted={idx === activeNewIdx}
-                      index={idx}
-                      prefersReducedMotion={prefersReducedMotion}
-                      onToggleWishlist={onToggleWishlist}
-                      onInspectBook={onInspectBook}
-                      onAddToCart={onAddToCart}
-                    />
+                <div className="flex flex-wrap items-end justify-between gap-4 mb-6 pb-3 border-b-2 border-gold-500">
+                  <div>
+                    <p className="text-xs font-bold text-royal-700 mb-1">Fresh Stock</p>
+                    <h2 className="font-display text-2xl sm:text-3xl font-bold text-ink-950">
+                      New Arrivals &amp; Deal Bundles
+                    </h2>
                   </div>
-                ))}
+
+                  <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setIsNewPaused((p) => !p)}
+                        aria-label={isNewPaused ? 'Resume new arrivals rotation' : 'Pause new arrivals rotation'}
+                        className="w-8 h-8 rounded-full border border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950 inline-flex items-center justify-center transition-colors cursor-pointer"
+                      >
+                        {isNewPaused ? <Play className="w-3.5 h-3.5 ml-0.5" /> : <Pause className="w-3.5 h-3.5" />}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewDir('left');
+                          setIsNewPaused(false);
+                        }}
+                        aria-label="Rotate new arrivals left"
+                        className={`w-8 h-8 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                          newDir === 'left'
+                            ? 'border-royal-700 bg-royal-700 text-white'
+                            : 'border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950'
+                        }`}
+                      >
+                        <ChevronLeft className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setNewDir('right');
+                          setIsNewPaused(false);
+                        }}
+                        aria-label="Rotate new arrivals right"
+                        className={`w-8 h-8 rounded-full border inline-flex items-center justify-center transition-colors cursor-pointer ${
+                          newDir === 'right'
+                            ? 'border-royal-700 bg-royal-700 text-white'
+                            : 'border-blue-200 bg-surface-elevated hover:bg-ink-950 hover:text-gold-400 text-ink-950'
+                        }`}
+                      >
+                        <ChevronRight className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onShelfTabChange('new_arrivals');
+                        setShowFullGrid(true);
+                      }}
+                      className="inline-flex items-center gap-1.5 text-xs sm:text-sm font-bold text-royal-700 hover:text-ink-950 whitespace-nowrap cursor-pointer"
+                    >
+                      <span>View New Arrivals</span>
+                      <ArrowRight className="w-4 h-4" aria-hidden="true" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="relative overflow-hidden py-3 [mask-image:linear-gradient(to_right,transparent,black_20px,black_calc(100%-20px),transparent)]">
+                  <div
+                    className={`naimal-cards-marquee-track ${
+                      newDir === 'right' ? 'naimal-cards-marquee-reverse' : ''
+                    } ${isNewPaused || isNewHovered ? 'naimal-cards-marquee-paused' : ''}`}
+                    style={
+                      {
+                        '--cards-marquee-duration': `${Math.max(50, newLoopBooks.length * 4.5)}s`,
+                      } as React.CSSProperties
+                    }
+                  >
+                    {[0, 1].map((copyIdx) => (
+                      <div
+                        key={copyIdx}
+                        aria-hidden={copyIdx === 1}
+                        className="flex flex-nowrap shrink-0 gap-4 sm:gap-5 pr-4 sm:pr-5"
+                      >
+                        {newLoopBooks.map((book, idx) => (
+                          <div
+                            key={`new-${copyIdx}-${book.id}-${idx}`}
+                            className="w-[215px] sm:w-[235px] shrink-0"
+                          >
+                            <BookShopCard
+                              book={book}
+                              saved={wishlistIds.includes(book.id)}
+                              isHighlighted={false}
+                              index={idx}
+                              prefersReducedMotion={prefersReducedMotion}
+                              disableScrollAnim
+                              onToggleWishlist={onToggleWishlist}
+                              onInspectBook={onInspectBook}
+                              onAddToCart={onAddToCart}
+                            />
+                          </div>
+                        ))}
+                      </div>
+                    ))}
+                  </div>
+                </div>
               </div>
-            </div>
+            )}
           </div>
         )}
 

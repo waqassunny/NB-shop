@@ -5,6 +5,7 @@ import {
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  FileSpreadsheet,
   ImagePlus,
   Plus,
   RotateCcw,
@@ -25,6 +26,7 @@ import type {
   StationeryGroup,
   StudyLevel,
 } from '../types/books';
+import { AdminBulkImportModal } from './AdminBulkImportModal';
 import { BookCover } from './BookCover';
 import { StationeryVisual } from './StationeryVisual';
 
@@ -174,6 +176,7 @@ export function AdminCatalogManager({
   const [tab, setTab] = useState<CatalogTab>('all');
   const [drafts, setDrafts] = useState<Record<string, DraftState>>({});
   const [addModalOpen, setAddModalOpen] = useState(false);
+  const [bulkImportOpen, setBulkImportOpen] = useState(false);
   const [newForm, setNewForm] = useState<NewItemFormState>(createEmptyNewForm);
   const [bannerFeedback, setBannerFeedback] = useState<string | null>(null);
 
@@ -616,6 +619,15 @@ export function AdminCatalogManager({
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
+            <button
+              type="button"
+              onClick={() => setBulkImportOpen(true)}
+              className="inline-flex items-center gap-1.5 px-4 py-2.5 rounded-xl bg-[#1d4ed8] hover:bg-blue-700 text-white text-xs font-bold shadow-sm transition-colors cursor-pointer"
+            >
+              <FileSpreadsheet className="w-4 h-4" aria-hidden="true" />
+              <span>Bulk Excel / CSV Upload</span>
+            </button>
+
             <button
               type="button"
               onClick={() => {
@@ -1459,6 +1471,18 @@ export function AdminCatalogManager({
             </form>
           </div>
         </div>
+      )}
+
+      {bulkImportOpen && (
+        <AdminBulkImportModal
+          adminToken={adminToken}
+          onUnauthorized={onUnauthorized}
+          onImported={(snapshot, message) => {
+            applyServerSnapshot(snapshot);
+            setBannerFeedback(message);
+          }}
+          onClose={() => setBulkImportOpen(false)}
+        />
       )}
     </div>
   );

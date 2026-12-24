@@ -1,14 +1,15 @@
 import React, { useEffect, useState } from 'react';
-import { doc, serverTimestamp, setDoc } from 'firebase/firestore';
 import { Mail, MapPin, MessageCircle, Phone, Send, User } from 'lucide-react';
 import { motion, useReducedMotion } from 'motion/react';
+import { useCatalog } from '../contexts/CatalogContext';
 import { useFirebase } from '../contexts/FirebaseContext';
 import { useInViewport } from '../hooks/useInViewport';
-import { OperationType, db, handleFirestoreError } from '../lib/firebase';
 import { VALIDATION_LIMITS } from '../types/books';
+import { SocialLinksRow } from './SocialLinksRow';
 
 export function ContactSection() {
   const prefersReducedMotion = useReducedMotion();
+  const { socialLinks } = useCatalog();
   const { user, userProfile, signInWithGoogle } = useFirebase();
   const [name, setName] = useState('');
   const [email, setEmail] = useState('');
@@ -72,6 +73,11 @@ export function ContactSection() {
     const inquiryId = `inq_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     const path = `contactInquiries/${inquiryId}`;
 
+    const [fsMod, fbMod] = await Promise.all([
+      import('firebase/firestore'),
+      import('../lib/firebase'),
+    ]);
+
     try {
       const payload: Record<string, unknown> = {
         inquiryId,
@@ -81,18 +87,18 @@ export function ContactSection() {
         subject: cleanSubject,
         message: cleanMessage,
         status: 'new',
-        createdAt: serverTimestamp(),
+        createdAt: fsMod.serverTimestamp(),
       };
       if (cleanPhone) {
         payload.phone = cleanPhone;
       }
-      await setDoc(doc(db, 'contactInquiries', inquiryId), payload);
+      await fsMod.setDoc(fsMod.doc(fbMod.db, 'contactInquiries', inquiryId), payload);
       setSubmittedId(inquiryId);
       setSubject('');
       setMessage('');
     } catch (err) {
       try {
-        handleFirestoreError(err, OperationType.CREATE, path);
+        fbMod.handleFirestoreError(err, fbMod.OperationType.CREATE, path);
       } catch (formatted) {
         setErrorMsg(
           formatted instanceof Error
@@ -169,7 +175,7 @@ export function ContactSection() {
                       href="tel:+923412170973"
                       className="font-mono tabular-nums text-sm font-semibold text-navy-900 hover:text-royal-700"
                     >
-                      +3412170973
+                      +92 341 2170973
                     </a>
                   ),
                 },
@@ -183,7 +189,7 @@ export function ContactSection() {
                       rel="noreferrer"
                       className="inline-flex items-center gap-1.5 text-sm font-semibold text-royal-700 hover:text-navy-900"
                     >
-                      <span>Chat on WhatsApp (+3412170973)</span>
+                      <span>Chat on WhatsApp (+92 341 2170973)</span>
                     </a>
                   ),
                 },
@@ -236,6 +242,10 @@ export function ContactSection() {
                   </motion.div>
                 );
               })}
+              <div className="pt-3 border-t border-blue-100 space-y-2">
+                <p className="text-xs font-semibold text-slate-500">Connect on Social Media</p>
+                <SocialLinksRow items={socialLinks.items} variant="light" showLabels />
+              </div>
             </motion.div>
           </div>
 

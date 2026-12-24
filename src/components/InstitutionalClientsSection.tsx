@@ -224,7 +224,7 @@ export function InstitutionalClientsSection({
           </button>
         </div>
 
-        {/* 3D Animated Logo Cards Grid */}
+        {/* Floating & Gently Hanging Animated Logo Cards Grid */}
         <div
           onPointerEnter={(e) => {
             if (e.pointerType === 'mouse') setIsPaused(true);
@@ -232,60 +232,79 @@ export function InstitutionalClientsSection({
           onPointerLeave={(e) => {
             if (e.pointerType === 'mouse') setIsPaused(false);
           }}
-          className="perspective-3d grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5"
+          className="perspective-3d grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-5 sm:gap-6 py-2"
         >
           {partners.map((client, idx) => {
             const isHighlighted = idx === activeIdx % partners.length;
             const isCtaTile = Boolean(client.isBulkCta || client.id === 'and-more');
+            const floatVariant = idx % 2 === 0 ? 'partner-float-a' : 'partner-float-b';
+            const floatDelay = `${-((idx * 0.85) % 5.4).toFixed(2)}s`;
+            const floatDuration = `${(5.2 + (idx % 4) * 0.45).toFixed(2)}s`;
 
             return (
-              <motion.div
+              <div
                 key={client.id}
-                initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true, amount: 0.15 }}
-                animate={
-                  prefersReducedMotion
-                    ? undefined
-                    : {
-                        y: isHighlighted ? -6 : 0,
-                        scale: isHighlighted ? 1.02 : 1,
-                      }
-                }
-                whileHover={
-                  prefersReducedMotion
-                    ? undefined
-                    : { y: -7, scale: 1.025, rotateX: 2, rotateY: -2 }
-                }
-                transition={{
-                  type: 'spring',
-                  stiffness: 250,
-                  damping: 22,
-                  delay: Math.min(idx * 0.04, 0.2),
+                className={`partner-float-card ${floatVariant} relative`}
+                style={{
+                  animationDelay: floatDelay,
+                  animationDuration: floatDuration,
                 }}
-                onClick={isCtaTile ? onOpenBulkQuote : undefined}
-                className={`group rounded-2xl p-4 sm:p-5 border flex items-center gap-4 transition-shadow ${
-                  isCtaTile ? 'cursor-pointer' : ''
-                } ${
-                  isHighlighted
-                    ? 'bg-surface-elevated border-royal-700 card-3d-surface-active ring-2 ring-gold-400/80'
-                    : 'bg-surface-card border-blue-200/80 card-3d-surface hover:border-ink-950'
-                }`}
               >
-                <PartnerLogoEmblem client={client} />
+                {/* Subtle hanging pin dot at top center */}
+                <span
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute -top-1.5 left-1/2 -translate-x-1/2 z-10 w-3 h-3 rounded-full border-2 border-white shadow-xs transition-colors ${
+                    isHighlighted ? 'bg-gold-400' : 'bg-royal-600/85'
+                  }`}
+                />
 
-                <div className="min-w-0 flex-1">
-                  <h3 className="font-display text-sm sm:text-base font-bold text-ink-950 leading-snug group-hover:text-royal-700 transition-colors">
-                    {client.name}
-                  </h3>
-                  <p className="mt-1 text-[11px] font-semibold text-royal-700 truncate">
-                    {client.location}
-                  </p>
-                  <p className="mt-0.5 text-[11px] text-slate-600 truncate">
-                    {client.scope}
-                  </p>
-                </div>
-              </motion.div>
+                <motion.div
+                  initial={prefersReducedMotion ? false : { opacity: 0, y: 16 }}
+                  whileInView={{ opacity: 1, y: 0 }}
+                  viewport={{ once: true, amount: 0.15 }}
+                  animate={
+                    prefersReducedMotion
+                      ? undefined
+                      : {
+                          y: isHighlighted ? -4 : 0,
+                          scale: isHighlighted ? 1.02 : 1,
+                        }
+                  }
+                  whileHover={
+                    prefersReducedMotion
+                      ? undefined
+                      : { y: -8, scale: 1.03, rotateX: 2, rotateY: -2 }
+                  }
+                  transition={{
+                    type: 'spring',
+                    stiffness: 250,
+                    damping: 22,
+                    delay: Math.min(idx * 0.04, 0.2),
+                  }}
+                  onClick={isCtaTile ? onOpenBulkQuote : undefined}
+                  className={`group rounded-2xl p-4 sm:p-5 border flex items-center gap-4 transition-shadow h-full ${
+                    isCtaTile ? 'cursor-pointer' : ''
+                  } ${
+                    isHighlighted
+                      ? 'bg-surface-elevated border-royal-700 card-3d-surface-active ring-2 ring-gold-400/80'
+                      : 'bg-surface-card border-blue-200/80 card-3d-surface hover:border-ink-950'
+                  }`}
+                >
+                  <PartnerLogoEmblem client={client} />
+
+                  <div className="min-w-0 flex-1">
+                    <h3 className="font-display text-sm sm:text-base font-bold text-ink-950 leading-snug group-hover:text-royal-700 transition-colors">
+                      {client.name}
+                    </h3>
+                    <p className="mt-1 text-[11px] font-semibold text-royal-700 truncate">
+                      {client.location}
+                    </p>
+                    <p className="mt-0.5 text-[11px] text-slate-600 truncate">
+                      {client.scope}
+                    </p>
+                  </div>
+                </motion.div>
+              </div>
             );
           })}
         </div>

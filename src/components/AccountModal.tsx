@@ -39,6 +39,8 @@ export function AccountModal({ open, initialTab = 'profile', onClose }: AccountM
     isAdmin,
     needsRegistration,
     authError,
+    signingIn,
+    clearAuthError,
     adminOrders,
     adminQuotes,
     adminInquiries,
@@ -127,6 +129,7 @@ export function AccountModal({ open, initialTab = 'profile', onClose }: AccountM
 
   const handleClose = () => {
     dismissRegistrationPrompt();
+    clearAuthError();
     setProfileSavedMsg(null);
     setProfileErr(null);
     onClose();
@@ -248,11 +251,16 @@ export function AccountModal({ open, initialTab = 'profile', onClose }: AccountM
 
               <button
                 type="button"
+                disabled={signingIn}
                 onClick={signInWithGoogle}
-                className="w-full py-3 px-5 min-h-[44px] text-sm font-semibold text-white bg-navy-900 hover:bg-navy-800 rounded-lg transition-colors cursor-pointer"
+                className="w-full py-3 px-5 min-h-[44px] text-sm font-semibold text-white bg-navy-900 hover:bg-navy-800 disabled:opacity-65 disabled:cursor-wait rounded-lg transition-colors cursor-pointer"
               >
-                Continue with Google Sign-In
+                {signingIn ? 'Opening Google Sign-In...' : 'Continue with Google Sign-In'}
               </button>
+              <p className="text-[11px] text-slate-500">
+                If a sign-in popup doesn&apos;t appear, check your browser&apos;s popup blocker icon
+                in the address bar.
+              </p>
             </div>
           ) : (
             <div className="space-y-6">

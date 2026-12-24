@@ -1,14 +1,19 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { CATALOG_BOOKS } from '../data/catalog';
+import { DEFAULT_HEADER_NAV } from '../data/headerNav';
 import { DEFAULT_PARTNERS } from '../data/partners';
+import { DEFAULT_SOCIAL_LINKS, DEFAULT_TESTIMONIALS } from '../data/socialAndReviews';
 import { STATIONERY_ITEMS } from '../data/stationery';
 import { DEFAULT_STOREFRONT_PROMOS } from '../data/storefrontPromos';
 import type {
   BookItem,
   ClientPartner,
   FlashSaleConfig,
+  HeaderNavConfig,
   PromoPopupConfig,
+  SocialLinksConfig,
   StorefrontPromosConfig,
+  TestimonialsConfig,
 } from '../types/books';
 
 export interface CatalogOverride {
@@ -41,16 +46,25 @@ interface CatalogContextValue {
   promoPopup: PromoPopupConfig | null;
   flashSale: FlashSaleConfig | null;
   storefrontPromos: StorefrontPromosConfig;
+  headerNav: HeaderNavConfig;
+  socialLinks: SocialLinksConfig;
+  testimonials: TestimonialsConfig;
   partners: ClientPartner[];
   refreshCatalog: () => Promise<void>;
   refreshPromoPopup: () => Promise<void>;
   refreshFlashSale: () => Promise<void>;
   refreshStorefrontPromos: () => Promise<void>;
+  refreshHeaderNav: () => Promise<void>;
+  refreshSocialLinks: () => Promise<void>;
+  refreshTestimonials: () => Promise<void>;
   refreshPartners: () => Promise<void>;
   applyServerSnapshot: (snapshot: CatalogSnapshotPayload) => void;
   applyPromoPopup: (config: PromoPopupConfig) => void;
   applyFlashSale: (config: FlashSaleConfig) => void;
   applyStorefrontPromos: (config: StorefrontPromosConfig) => void;
+  applyHeaderNav: (config: HeaderNavConfig) => void;
+  applySocialLinks: (config: SocialLinksConfig) => void;
+  applyTestimonials: (config: TestimonialsConfig) => void;
   applyPartners: (nextPartners: ClientPartner[]) => void;
 }
 
@@ -93,6 +107,9 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
   const [storefrontPromos, setStorefrontPromos] = useState<StorefrontPromosConfig>(
     DEFAULT_STOREFRONT_PROMOS
   );
+  const [headerNav, setHeaderNav] = useState<HeaderNavConfig>(DEFAULT_HEADER_NAV);
+  const [socialLinks, setSocialLinks] = useState<SocialLinksConfig>(DEFAULT_SOCIAL_LINKS);
+  const [testimonials, setTestimonials] = useState<TestimonialsConfig>(DEFAULT_TESTIMONIALS);
   const [partners, setPartners] = useState<ClientPartner[]>(DEFAULT_PARTNERS);
 
   const applyServerSnapshot = useCallback((snapshot: CatalogSnapshotPayload) => {
@@ -117,6 +134,18 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
 
   const applyStorefrontPromos = useCallback((config: StorefrontPromosConfig) => {
     setStorefrontPromos(config);
+  }, []);
+
+  const applyHeaderNav = useCallback((config: HeaderNavConfig) => {
+    setHeaderNav(config);
+  }, []);
+
+  const applySocialLinks = useCallback((config: SocialLinksConfig) => {
+    setSocialLinks(config);
+  }, []);
+
+  const applyTestimonials = useCallback((config: TestimonialsConfig) => {
+    setTestimonials(config);
   }, []);
 
   const applyPartners = useCallback((nextPartners: ClientPartner[]) => {
@@ -175,6 +204,45 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const refreshHeaderNav = useCallback(async () => {
+    try {
+      const res = await fetch('/api/catalog/header-nav');
+      if (!res.ok) return;
+      const data = (await res.json()) as { headerNav?: HeaderNavConfig };
+      if (data.headerNav && Array.isArray(data.headerNav.items)) {
+        setHeaderNav(data.headerNav);
+      }
+    } catch {
+      // Keep default header tabs if offline
+    }
+  }, []);
+
+  const refreshSocialLinks = useCallback(async () => {
+    try {
+      const res = await fetch('/api/catalog/social-links');
+      if (!res.ok) return;
+      const data = (await res.json()) as { socialLinks?: SocialLinksConfig };
+      if (data.socialLinks && Array.isArray(data.socialLinks.items)) {
+        setSocialLinks(data.socialLinks);
+      }
+    } catch {
+      // Keep defaults if offline
+    }
+  }, []);
+
+  const refreshTestimonials = useCallback(async () => {
+    try {
+      const res = await fetch('/api/catalog/testimonials');
+      if (!res.ok) return;
+      const data = (await res.json()) as { testimonials?: TestimonialsConfig };
+      if (data.testimonials && Array.isArray(data.testimonials.items)) {
+        setTestimonials(data.testimonials);
+      }
+    } catch {
+      // Keep defaults if offline
+    }
+  }, []);
+
   const refreshPartners = useCallback(async () => {
     try {
       const res = await fetch('/api/catalog/partners');
@@ -193,12 +261,18 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
     void refreshPromoPopup();
     void refreshFlashSale();
     void refreshStorefrontPromos();
+    void refreshHeaderNav();
+    void refreshSocialLinks();
+    void refreshTestimonials();
     void refreshPartners();
   }, [
     refreshCatalog,
     refreshPromoPopup,
     refreshFlashSale,
     refreshStorefrontPromos,
+    refreshHeaderNav,
+    refreshSocialLinks,
+    refreshTestimonials,
     refreshPartners,
   ]);
 
@@ -249,16 +323,25 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
       promoPopup,
       flashSale,
       storefrontPromos,
+      headerNav,
+      socialLinks,
+      testimonials,
       partners,
       refreshCatalog,
       refreshPromoPopup,
       refreshFlashSale,
       refreshStorefrontPromos,
+      refreshHeaderNav,
+      refreshSocialLinks,
+      refreshTestimonials,
       refreshPartners,
       applyServerSnapshot,
       applyPromoPopup,
       applyFlashSale,
       applyStorefrontPromos,
+      applyHeaderNav,
+      applySocialLinks,
+      applyTestimonials,
       applyPartners,
     }),
     [
@@ -271,16 +354,25 @@ export function CatalogProvider({ children }: { children: React.ReactNode }) {
       promoPopup,
       flashSale,
       storefrontPromos,
+      headerNav,
+      socialLinks,
+      testimonials,
       partners,
       refreshCatalog,
       refreshPromoPopup,
       refreshFlashSale,
       refreshStorefrontPromos,
+      refreshHeaderNav,
+      refreshSocialLinks,
+      refreshTestimonials,
       refreshPartners,
       applyServerSnapshot,
       applyPromoPopup,
       applyFlashSale,
       applyStorefrontPromos,
+      applyHeaderNav,
+      applySocialLinks,
+      applyTestimonials,
       applyPartners,
     ]
   );

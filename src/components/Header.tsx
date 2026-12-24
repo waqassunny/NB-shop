@@ -19,7 +19,9 @@ import { BookCategory, StorePage } from '../types/books';
 
 interface HeaderProps {
   activePage: StorePage;
+  activeCustomLevelId?: string | null;
   onNavigatePage: (page: StorePage) => void;
+  onSelectCustomLevel?: (levelId: string) => void;
   cartCount: number;
   cartSubtotal: number;
   wishlistCount: number;
@@ -36,19 +38,11 @@ interface HeaderProps {
   onOpenChat?: () => void;
 }
 
-const PAGE_LINKS: { id: StorePage; label: string; shortLabel?: string }[] = [
-  { id: 'home', label: 'Home' },
-  { id: 'children', label: 'Children Books', shortLabel: 'Children' },
-  { id: 'olevel', label: 'O Level Books', shortLabel: 'O Level' },
-  { id: 'alevel', label: 'A Level Books', shortLabel: 'A Level' },
-  { id: 'university', label: 'University Books', shortLabel: 'University' },
-  { id: 'medical', label: 'Medical & Nursing' },
-  { id: 'novels', label: 'Novels' },
-];
-
 export function Header({
   activePage,
+  activeCustomLevelId = null,
   onNavigatePage,
+  onSelectCustomLevel,
   cartCount,
   cartSubtotal,
   wishlistCount,
@@ -64,19 +58,16 @@ export function Header({
   onOpenBulkQuote,
   onOpenChat,
 }: HeaderProps) {
-  const { user, userProfile, isAdmin, totalPendingAdminCount, signInWithGoogle } = useFirebase();
-  const { storefrontPromos } = useCatalog();
+  const { user, userProfile, isAdmin, totalPendingAdminCount } = useFirebase();
+  const { storefrontPromos, headerNav } = useCatalog();
   const marquee = storefrontPromos.marquee;
+  const visibleHeaderLinks = headerNav.items.filter((item) => item.enabled);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [categoriesOpen, setCategoriesOpen] = useState(false);
   const [showAnnouncement, setShowAnnouncement] = useState(true);
 
-  const handleAccountClick = async () => {
-    if (!user) {
-      await signInWithGoogle();
-    } else {
-      onOpenAccount();
-    }
+  const handleAccountClick = () => {
+    onOpenAccount();
   };
 
   const handleSearchSubmit = (e: React.FormEvent) => {
@@ -92,6 +83,12 @@ export function Header({
     setCategoriesOpen(false);
     setMobileMenuOpen(false);
     onNavigatePage(page);
+  };
+
+  const handleSelectCustom = (levelId: string) => {
+    setCategoriesOpen(false);
+    setMobileMenuOpen(false);
+    onSelectCustomLevel?.(levelId);
   };
 
   const jumpToBooks = (
@@ -130,13 +127,13 @@ export function Header({
       {showAnnouncement && marquee.enabled && marquee.items.length > 0 && (
         <div className="bg-ink-950 text-white text-xs border-b border-white/10">
           <div className="max-w-[1320px] mx-auto px-3 sm:px-6 lg:px-8 h-9 flex items-center justify-between gap-3">
-            <div className="naimal-marquee-wrap flex-1 min-w-0 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_3%,black_97%,transparent)]">
+            <div className="naimal-marquee-wrap flex-1 min-w-0 pr-3 overflow-hidden [mask-image:linear-gradient(to_right,transparent,black_4%,black_94%,transparent)]">
               <div className="naimal-marquee-track items-center whitespace-nowrap">
                 {[0, 1].map((loopIdx) => (
                   <div
                     key={loopIdx}
                     aria-hidden={loopIdx === 1}
-                    className="flex items-center gap-8 pr-8"
+                    className="flex shrink-0 items-center gap-8 pr-8"
                   >
                     {marquee.items.map((item) => {
                       const highlightClass =
@@ -151,7 +148,7 @@ export function Header({
                             {item.highlight && (
                               <span className={highlightClass}>{item.highlight} </span>
                             )}
-                            {item.text}
+                            {item.text.replaceAll('+3412170973', '+92 341 2170973')}
                           </span>
                           <span className="text-slate-600" aria-hidden="true">•</span>
                         </React.Fragment>
@@ -168,7 +165,10 @@ export function Header({
                 rel="noreferrer"
                 className="hidden md:inline font-mono text-[11px] text-gold-400 hover:underline whitespace-nowrap"
               >
-                {marquee.whatsappLabel || 'WhatsApp: +3412170973'}
+                {(marquee.whatsappLabel || 'WhatsApp: +92 341 2170973').replace(
+                  '+3412170973',
+                  '+92 341 2170973'
+                )}
               </a>
               <button
                 type="button"
@@ -365,32 +365,33 @@ export function Header({
                 <div className="px-4 py-1.5 text-[10px] font-bold uppercase tracking-wider text-royal-700">
                   Study Level Pages
                 </div>
-                {PAGE_LINKS.map((p) => (
-                  <button
-                    key={p.id}
-                    type="button"
-                    onClick={() => handleSelectPage(p.id)}
-                    className={`w-full text-left px-4 py-2 text-xs font-bold transition-colors cursor-pointer ${
-                      activePage === p.id
-                        ? 'bg-royal-700 text-gold-400'
-                        : 'text-ink-950 hover:bg-gold-100'
-                    }`}
-                  >
-                    {p.label}
-                  </button>
-                ))}
-                <button
-                  type="button"
-                  onClick={() => handleSelectPage('stationery')}
-                  className={`w-full text-left px-4 py-2 text-xs font-extrabold flex items-center gap-2 transition-colors cursor-pointer ${
-                    activePage === 'stationery'
-                      ? 'bg-gold-400 text-ink-950'
-                      : 'bg-amber-50 text-amber-900 hover:bg-amber-200 hover:text-ink-950'
-                  }`}
-                >
-                  <Briefcase className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-                  <span>Office Stationery (Corporate)</span>
-                </button>
+                {visibleHeaderLinks.map((p) => {
+                  const isActive = p.isCustom
+                    ? activeCustomLevelId === p.id
+                    : !activeCustomLevelId && activePage === p.id;
+                  const isStationery = !p.isCustom && p.id === 'stationery';
+                  return (
+                    <button
+                      key={p.id}
+                      type="button"
+                      onClick={() =>
+                        p.isCustom ? handleSelectCustom(p.id) : handleSelectPage(p.id as StorePage)
+                      }
+                      className={`w-full text-left px-4 py-2 text-xs transition-colors cursor-pointer flex items-center gap-2 ${
+                        isStationery
+                          ? isActive
+                            ? 'bg-gold-400 text-ink-950 font-extrabold'
+                            : 'bg-amber-50 text-amber-900 font-extrabold hover:bg-amber-200 hover:text-ink-950'
+                          : isActive
+                            ? 'bg-royal-700 text-gold-400 font-bold'
+                            : 'text-ink-950 font-bold hover:bg-gold-100'
+                      }`}
+                    >
+                      {isStationery && <Briefcase className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />}
+                      <span>{p.label}</span>
+                    </button>
+                  );
+                })}
                 <div className="my-1.5 border-t border-slate-200" />
                 <div className="px-4 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-500">
                   Subject Divisions
@@ -427,40 +428,55 @@ export function Header({
             )}
           </div>
 
-          {/* Dedicated Page Links + Green Office Stationery Button */}
-          <div className="flex items-center gap-0.5 xl:gap-1 text-xs font-semibold">
-            {PAGE_LINKS.map((pageItem) => {
-              const isActive = activePage === pageItem.id;
+          {/* Dynamic Page Links + Office Stationery Golden Button */}
+          <div className="flex items-center gap-0.5 xl:gap-1 text-xs font-semibold overflow-x-auto max-w-[780px] [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {visibleHeaderLinks.map((pageItem) => {
+              const isStationery = !pageItem.isCustom && pageItem.id === 'stationery';
+              const isActive = pageItem.isCustom
+                ? activeCustomLevelId === pageItem.id
+                : !activeCustomLevelId && activePage === pageItem.id;
+
+              if (isStationery) {
+                return (
+                  <button
+                    key={pageItem.id}
+                    type="button"
+                    onClick={() => handleSelectPage('stationery')}
+                    aria-current={isActive ? 'page' : undefined}
+                    className={`inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-md font-extrabold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                      isActive
+                        ? 'bg-amber-300 text-ink-950 shadow-sm ring-2 ring-white'
+                        : 'bg-gold-400 hover:bg-amber-300 text-ink-950 border border-amber-300 shadow-xs'
+                    }`}
+                  >
+                    <Briefcase className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
+                    <span>{pageItem.shortLabel || pageItem.label}</span>
+                  </button>
+                );
+              }
+
               return (
                 <button
                   key={pageItem.id}
                   type="button"
-                  onClick={() => handleSelectPage(pageItem.id)}
+                  onClick={() =>
+                    pageItem.isCustom
+                      ? handleSelectCustom(pageItem.id)
+                      : handleSelectPage(pageItem.id as StorePage)
+                  }
                   aria-current={isActive ? 'page' : undefined}
                   className={`px-2 xl:px-2.5 py-1.5 rounded-md transition-all whitespace-nowrap shrink-0 cursor-pointer ${
                     isActive
                       ? 'bg-gold-400 text-ink-950 font-bold shadow-xs'
-                      : 'text-white hover:bg-white/10 hover:text-gold-400'
+                      : pageItem.isCustom
+                        ? 'text-gold-200 hover:bg-white/10 hover:text-gold-400'
+                        : 'text-white hover:bg-white/10 hover:text-gold-400'
                   }`}
                 >
-                  {pageItem.shortLabel ?? pageItem.label}
+                  {pageItem.shortLabel || pageItem.label}
                 </button>
               );
             })}
-
-            <button
-              type="button"
-              onClick={() => handleSelectPage('stationery')}
-              aria-current={activePage === 'stationery' ? 'page' : undefined}
-              className={`inline-flex items-center gap-1.5 px-2.5 xl:px-3 py-1.5 rounded-md font-extrabold transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                activePage === 'stationery'
-                  ? 'bg-amber-300 text-ink-950 shadow-sm ring-2 ring-white'
-                  : 'bg-gold-400 hover:bg-amber-300 text-ink-950 border border-amber-300 shadow-xs'
-              }`}
-            >
-              <Briefcase className="w-3.5 h-3.5 shrink-0" aria-hidden="true" />
-              <span>Office Stationery</span>
-            </button>
           </div>
 
           <span className="h-4 w-px bg-white/25 mx-0.5 shrink-0" aria-hidden="true" />
@@ -500,33 +516,35 @@ export function Header({
           <p className="px-3 pb-1 text-[11px] font-bold uppercase tracking-wider text-royal-700">
             Book Pages
           </p>
-          {PAGE_LINKS.map((pageItem) => (
-            <button
-              key={pageItem.id}
-              type="button"
-              onClick={() => handleSelectPage(pageItem.id)}
-              className={`w-full text-left flex items-center min-h-[44px] px-3 text-sm font-semibold rounded-lg cursor-pointer ${
-                activePage === pageItem.id
-                  ? 'bg-royal-700 text-gold-400'
-                  : 'text-ink-950 hover:bg-surface-soft'
-              }`}
-            >
-              {pageItem.label}
-            </button>
-          ))}
-
-          <button
-            type="button"
-            onClick={() => handleSelectPage('stationery')}
-            className={`w-full text-left flex items-center gap-2 min-h-[44px] px-3 text-sm font-extrabold rounded-lg cursor-pointer ${
-              activePage === 'stationery'
-                ? 'bg-gold-400 text-ink-950'
-                : 'bg-amber-50 text-amber-900 border border-amber-200 hover:bg-amber-200 hover:text-ink-950'
-            }`}
-          >
-            <Briefcase className="w-4 h-4 shrink-0" aria-hidden="true" />
-            <span>Office Stationery (Companies &amp; Offices)</span>
-          </button>
+          {visibleHeaderLinks.map((pageItem) => {
+            const isStationery = !pageItem.isCustom && pageItem.id === 'stationery';
+            const isActive = pageItem.isCustom
+              ? activeCustomLevelId === pageItem.id
+              : !activeCustomLevelId && activePage === pageItem.id;
+            return (
+              <button
+                key={pageItem.id}
+                type="button"
+                onClick={() =>
+                  pageItem.isCustom
+                    ? handleSelectCustom(pageItem.id)
+                    : handleSelectPage(pageItem.id as StorePage)
+                }
+                className={`w-full text-left flex items-center gap-2 min-h-[44px] px-3 text-sm rounded-lg cursor-pointer ${
+                  isStationery
+                    ? isActive
+                      ? 'bg-gold-400 text-ink-950 font-extrabold'
+                      : 'bg-amber-50 text-amber-900 border border-amber-200 font-extrabold hover:bg-amber-200 hover:text-ink-950'
+                    : isActive
+                      ? 'bg-royal-700 text-gold-400 font-semibold'
+                      : 'text-ink-950 font-semibold hover:bg-surface-soft'
+                }`}
+              >
+                {isStationery && <Briefcase className="w-4 h-4 shrink-0" aria-hidden="true" />}
+                <span>{pageItem.label}</span>
+              </button>
+            );
+          })}
 
           <div className="my-2 border-t border-slate-200" />
           <button
